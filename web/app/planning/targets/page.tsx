@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EngineNotice } from "@/components/EngineNotice";
 import { EfficiencyBars, GoalMini, MoonGlyph, SeasonStrip, localTime } from "@/components/planning/bits";
 import { PlanControls } from "@/components/planning/PlanControls";
+import { RefreshLists } from "@/components/planning/RefreshLists";
 import styles from "@/components/planning/planning.module.css";
 import { FilterChip, Marks } from "@/components/ui";
 import { filterColor, hm, stageLabel } from "@/lib/format";
@@ -153,6 +154,7 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
         <section className={styles.section}>
           <div className={styles.sectionHead}>
             <h2 className="section-title">From your Telescopius list{data.lists.length > 1 ? "s" : ""}</h2>
+            <RefreshLists fetchedAt={data.listsFetchedAt} />
             <p className={styles.sectionNote}>
               {data.lists.map((l) => (
                 <span key={l.id}>

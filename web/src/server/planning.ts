@@ -33,6 +33,8 @@ export type PlanningData = {
   listed: CatalogInfo[];
   lists: TargetList[];
   listsError: string | null;
+  /** When the engine last got the lists from Telescopius (epoch seconds). */
+  listsFetchedAt: number | null;
 };
 
 /** A Telescopius list target as a catalog entry: ours when the vendored catalog knows it, else built from the list. */
@@ -91,6 +93,7 @@ export async function loadPlanningData(): Promise<EngineResult<PlanningData>> {
       listed: [...listed.values()],
       lists: lists?.lists ?? [],
       listsError: lists?.error ?? null,
+      listsFetchedAt: lists?.fetchedAt ?? null,
     },
   };
 }

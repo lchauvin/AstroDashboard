@@ -44,7 +44,7 @@ export type ListTarget = {
 
 export type TargetList = { id: string; name: string; url: string | null; targets: ListTarget[] };
 
-export type ListsPayload = { keySet: boolean; lists: TargetList[]; stale?: boolean; error: string | null };
+export type ListsPayload = { keySet: boolean; lists: TargetList[]; fetchedAt?: number | null; stale?: boolean; error: string | null };
 
 export type SkyEvent = {
   type: string;
