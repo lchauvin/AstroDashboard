@@ -83,6 +83,15 @@ API Keys; patrons and sponsors) the same way: target pages then show the object'
 surface brightness, Planning lists your Telescopius target lists and the month's sky events. Everything is cached in the engine. The engine scans on startup (about 8 s cold, under 1 s after that thanks to the
 header cache in `var/astrodash.db`); **Rescan** on the Library page picks up new nights.
 
+**Plans** (Planning → Plans): prepare a target months ahead. Pick it from your Telescopius lists, look it up by name, or
+type its coordinates; then give it a start date (a reminder on the header's bell, and through ntfy), a site and an
+altitude limit, exposures per filter as frames × seconds (a filter can appear twice; for a mosaic, the whole mosaic, shown per panel too, with per-panel progress once linked), framing (your field over a DSS2 image, rotation, mosaic, export as a NINA target file),
+notes, links and images. The plan shows the target's highest altitude in darkness and its hours above your limit over
+the next year, and says in words when it sinks below the limit and when it is back. The Plans page puts every plan on
+one year so you can see an overbooked winter. Once the target appears in the Library the plan offers to link it, and its
+hours fill that target's empty goals (goals you set yourself are never overwritten). Active plans join tonight's ranking
+before they exist in the Library, and warn you a few weeks before their window closes with hours still missing (PLAN.md §6.8).
+
 Finished targets can move to another disk and stay in the Library: add that disk's folder in Settings → Library.
 Move each target folder whole and keep its name (diagnostics and goals follow the name). Archive folders are read only:
 the organizer, quarantine and auto-ingest only work under the data root.
@@ -100,13 +109,13 @@ Organizer plans you approve are applied by `engine/astrodash/organizer/apply.py`
 Otherwise the engine only lists directories and reads FITS/XISF *headers* (plus the pixels of a
 few raw biases for the sky pedestal, of frames you preview, of lights for the framing check, and of the dark sets you
 add to a light-leak test, which may sit outside the data root). Its own files (header cache, thumbnails, sites, goals,
-settings, star positions, light-leak arrays in `var/leaks`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
+settings, star positions, light-leak arrays in `var/leaks`, plan images in `var/plans`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
 file-mutating call outside the allow-list.
 
 ## Tests
 
 ```powershell
 cd engine; uv run pytest      # synthetic data root, never touches G:\
-cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner checks
+cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner and plan-visibility checks
 node --conditions react-server --import tsx scripts/smoke-plan.ts [YYYY-MM-DD]   # tonight's plan against the running engine
 ```

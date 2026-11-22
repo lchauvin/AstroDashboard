@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EngineNotice } from "@/components/EngineNotice";
 import { EfficiencyBars, GoalMini, MoonGlyph, SeasonStrip, localTime } from "@/components/planning/bits";
 import { PlanControls } from "@/components/planning/PlanControls";
+import { PlanningNav } from "@/components/planning/plans/PlanningNav";
 import { RefreshLists } from "@/components/planning/RefreshLists";
 import styles from "@/components/planning/planning.module.css";
 import { FilterChip, Marks } from "@/components/ui";
@@ -15,6 +16,7 @@ import { bortleFromSqm } from "@/lib/planning/sites";
 import { loadForecast, loadPlanningData, planFor, siteFor } from "@/server/planning";
 import tableStyles from "@/components/TargetsTable.module.css";
 import pageStyles from "../../library/library.module.css";
+import { targetHref } from "@/lib/planning/planDoc";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Planning · all targets" };
@@ -30,7 +32,7 @@ const IDEA_SORTS: Record<IdeaSort, (a: TargetPlan, b: TargetPlan) => number> = {
   h90: (a, b) => b.hours90 - a.hours90 || b.tonightHours - a.tonightHours || b.score - a.score,
 };
 
-const detailHref = (p: TargetPlan, q: string) => `/planning/target/${encodeURIComponent(p.key)}${q}`;
+const detailHref = (p: TargetPlan, q: string) => targetHref(p.key, q);
 
 export default async function PlanningTargetsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
@@ -69,6 +71,7 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
 
   return (
     <main className="page">
+      <PlanningNav active="targets" query={`?site=${site.id}`} />
       <div className={pageStyles.head}>
         <div>
           <Link href={`/planning?site=${site.id}`} className="eyebrow">← Planning · {site.name}</Link>
@@ -251,7 +254,7 @@ function YourTargets({ plans, q, start }: { plans: TargetPlan[]; q: string; star
                   {p.title}
                 </Link>
                 <div className={styles.sub}>
-                  {p.subtitle} · {stageLabel(p.target?.stage ?? "")}
+                  {p.key.startsWith("plan:") ? `${p.subtitle === "Planned" ? "" : `${p.subtitle} · `}Planned, not in the Library yet` : `${p.subtitle} · ${stageLabel(p.target?.stage ?? "")}`}
                 </div>
               </td>
               <td className="num" style={{ whiteSpace: "nowrap" }}>
@@ -317,6 +320,7 @@ function Ideas({
             <SortHead by="h90" sort={sort} sortHref={sortHref}>
               Next 90 d
             </SortHead>
+            <th aria-label="Plan" />
           </tr>
         </thead>
         <tbody>
@@ -337,6 +341,11 @@ function Ideas({
               </td>
               <td className="num">{hm(p.tonightHours)}</td>
               <td className="num">{p.hours90.toFixed(0)} h</td>
+              <td>
+                <Link href={`/planning/plans/new?q=${encodeURIComponent(p.info?.name ?? p.title)}`} title="Prepare this target: start date, hours, framing, notes">
+                  Plan it
+                </Link>
+              </td>
             </tr>
           ))}
         </tbody>

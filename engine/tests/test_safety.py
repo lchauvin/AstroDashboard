@@ -27,6 +27,11 @@ WRITE_ALLOWED = {
     ("preview.py", "tmp.replace(out)"),
     # var/leaks only: a dark set's arrays, named by a generated set id
     ("api_leaks.py", '(out_dir / f"{set_id}.npz").unlink(missing_ok=True)'),
+    # var/plans only: a plan's images (api_plans.py checks the plan id and the file name pattern)
+    ("api_plans.py", "tmp.write_bytes(data)"),
+    ("api_plans.py", "tmp.replace(out)"),
+    ("api_plans.py", "plan_img.unlink(missing_ok=True)"),
+    ("api_plans.py", "plan_dir.rmdir()"),
     # the null device only: stdout/stderr for the sky monitor under pythonw, which has none
     ("skymonitor.py", 'open(os.devnull, "w", encoding="utf-8")'),
 }

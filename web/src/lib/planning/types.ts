@@ -58,6 +58,8 @@ export type PlanTarget = {
   stage: string;
   pointing: { ra: number; dec: number } | null;
   panels: string[];
+  /** A mosaic's acquired seconds per panel and filter (absent or {} for a single field). */
+  panelSeconds?: Record<string, Record<string, number>>;
   lastNight: string | null;
   nights: number;
   filters: PlanFilterTotals[];
@@ -106,7 +108,17 @@ export type DashSettings = {
   library?: LibraryPathSettings;
 };
 
-export type NotifySettings = { enabled: boolean; ntfyServer: string; ntfyTopic: string; moonlit: boolean; dashboardUrl: string };
+export type NotifySettings = {
+  enabled: boolean;
+  ntfyServer: string;
+  ntfyTopic: string;
+  moonlit: boolean;
+  dashboardUrl: string;
+  /** Plan reminders (start date, window closing, found in the Library) through ntfy too. */
+  planReminders: boolean;
+  /** Warn this many weeks before an active plan's target sinks below its limit. */
+  closingWeeks: number;
+};
 
 export type IngestSettings = { downloadDir: string };
 export type LibraryPathSettings = { archiveDirs: string[] };

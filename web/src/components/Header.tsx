@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Settings } from "lucide-react";
 
+import { AlertBell } from "./AlertBell";
 import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Header.module.css";
 
@@ -40,6 +41,7 @@ export function Header() {
             );
           })}
           <span className={styles.divider} aria-hidden="true" />
+          <AlertBell />
           <ThemeToggle />
           <Link
             href="/settings"

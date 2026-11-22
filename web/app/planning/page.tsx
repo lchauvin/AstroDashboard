@@ -3,6 +3,12 @@ import Link from "next/link";
 import { EngineNotice } from "@/components/EngineNotice";
 import { BestPick, DewWarning, NightDetails, NightTile, QualityBadge, dayLabel, nightHref } from "@/components/planning/Nights";
 import { PlanControls } from "@/components/planning/PlanControls";
+import { PlanningNav } from "@/components/planning/plans/PlanningNav";
+import plansStyles from "@/components/planning/plans/plans.module.css";
+import { StatusBadge } from "@/components/planning/plans/StatusBadge";
+import { hm } from "@/lib/format";
+import { planTitle } from "@/lib/planning/planDoc";
+import { viewPlan, type PlanView } from "@/server/plans";
 import { SkyEvents } from "@/components/planning/SkyEvents";
 import styles from "@/components/planning/overview.module.css";
 import { Tip } from "@/components/ui";
@@ -52,9 +58,14 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
   const next = nextGoodNight(nights);
   const week = nights.slice(1, 8);
   const tonightWorthIt = tonight.quality.level !== "poor";
+  const planViews = res.data.plans
+    .filter((p) => p.derivedStatus !== "done" && p.derivedStatus !== "archived" && p.derivedStatus !== "draft")
+    .map((p) => viewPlan(res.data, p, today))
+    .filter((v): v is PlanView => v != null);
 
   return (
     <main className="page">
+      <PlanningNav active="overview" query={`?site=${site.id}`} />
       <div className={pageStyles.head}>
         <div>
           <div className="eyebrow">Planning · {site.name}</div>
@@ -115,6 +126,8 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
         </div>
       </section>
 
+      <PlansSection views={planViews} today={today} closingWeeks={res.data.context.settings.notify?.closingWeeks ?? 3} />
+
       {skyEvents?.keySet && (events.length || skyEvents.error) ? (
         <section style={{ marginTop: 36 }}>
           <h2 className="section-title">Sky events · next 30 days</h2>
@@ -133,5 +146,52 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
         ) : null}
       </p>
     </main>
+  );
+}
+
+const daysTo = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00`) - Date.parse(`${a}T12:00:00`)) / 86_400_000);
+const shortDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+
+/** Plans worth a look today: windows closing with hours missing, active ones, and the ones starting in the next 30 days. */
+function PlansSection({ views, today, closingWeeks }: { views: PlanView[]; today: string; closingWeeks: number }) {
+  const closing = views.filter((v) => v.summary.closesOn && !v.goalsMet && daysTo(today, v.summary.closesOn) <= closingWeeks * 7 && (v.plan.derivedStatus === "active" || v.plan.derivedStatus === "shooting"));
+  const active = views.filter((v) => (v.plan.derivedStatus === "active" || v.plan.derivedStatus === "shooting") && !closing.includes(v));
+  const soon = views.filter((v) => v.plan.derivedStatus === "scheduled" && v.plan.startDate && daysTo(today, v.plan.startDate) <= 30);
+  const items = [...closing.map((v) => ({ v, kind: "closing" as const })), ...active.map((v) => ({ v, kind: "active" as const })), ...soon.map((v) => ({ v, kind: "soon" as const }))].slice(0, 6);
+  return (
+    <section style={{ marginTop: 36 }}>
+      <h2 className="section-title">Plans</h2>
+      {items.length ? (
+        <div className={plansStyles.planCards} style={{ marginTop: 12 }}>
+          {items.map(({ v, kind }) => (
+            <Link key={v.plan.id} href={`/planning/plans/${v.plan.id}`} className={`framed ${plansStyles.planCard}`} style={{ color: "inherit", textDecoration: "none" }}>
+              <span className="eyebrow">
+                {kind === "closing" ? "Window closing" : kind === "soon" ? `Starts ${shortDay(v.plan.startDate!)}` : "In progress"}
+              </span>
+              <span style={{ fontWeight: 500 }}>{planTitle(v.plan)}</span>
+              <span className={plansStyles.sub}>
+                {kind === "closing"
+                  ? `Sinks below ${Math.round(v.limit)}° after ${shortDay(v.summary.closesOn!)} · ${hm(v.missingHours)} still to shoot`
+                  : v.summary.closesOn
+                    ? `Up until ${shortDay(v.summary.closesOn)} · ${v.plan.linkedRevision ? `${hm(v.missingHours)} to go` : `${hm(v.plannedHours)} planned`}`
+                    : v.summary.inWindow
+                      ? `Up now, all year at this limit · ${hm(v.plannedHours)} planned`
+                      : v.summary.window
+                      ? `Up from ${shortDay(v.summary.window.start)} to ${shortDay(v.summary.window.end)}`
+                      : `Never above ${Math.round(v.limit)}°`}
+              </span>
+              <span>
+                <StatusBadge status={v.plan.derivedStatus} goalsMet={v.goalsMet} />
+              </span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <p className={styles.muted}>Nothing active or starting in the next 30 days.</p>
+      )}
+      <p className={styles.muted} style={{ marginTop: 10 }}>
+        <Link href="/planning/plans">All plans and the year timeline →</Link>
+      </p>
+    </section>
   );
 }

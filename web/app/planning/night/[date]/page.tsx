@@ -16,6 +16,7 @@ import { eventNight, relevantEvents } from "@/lib/telescopius";
 import { loadPlanningData, ratedNights } from "@/server/planning";
 import { loadSkyEvents } from "@/server/telescopius";
 import pageStyles from "../../../library/library.module.css";
+import { targetHref } from "@/lib/planning/planDoc";
 
 export const dynamic = "force-dynamic";
 
@@ -128,7 +129,7 @@ export default async function NightPage({ params, searchParams }: { params: Prom
                 <span key={p.key}>
                   {i ? ", " : ""}
                   <Tip tip={`${p.classLabel} · ${hm(p.tonightHours)} up · ${p.advice}`}>
-                    <Link href={`/planning/target/${encodeURIComponent(p.key)}?site=${site.id}&date=${date}`}>{p.title}</Link>
+                    <Link href={targetHref(p.key, `?site=${site.id}&date=${date}`)}>{p.title}</Link>
                   </Tip>
                 </span>
               ))}
@@ -148,7 +149,7 @@ function Rec({ p, rank, siteId, date }: { p: TargetPlan; rank: number; siteId: s
     <li className={styles.rec}>
       <span className={styles.recRank}>{rank}</span>
       <div>
-        <Link href={`/planning/target/${encodeURIComponent(p.key)}?site=${siteId}&date=${date}`} className={styles.recTitle}>
+        <Link href={targetHref(p.key, `?site=${siteId}&date=${date}`)} className={styles.recTitle}>
           {p.title}
         </Link>
         <div className={styles.recSub}>

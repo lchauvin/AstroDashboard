@@ -15,6 +15,7 @@ import { classifyType } from "@/lib/snr";
 import type { ListTarget, TargetList } from "@/lib/telescopius";
 import type { GoalRow, MatchCandidate } from "@/components/planning/GoalsEditor";
 import { FILTER_NAMES, type FilterLetter } from "@/lib/planning/rig";
+import type { TargetPlanDoc } from "@/lib/planning/planDoc";
 
 /**
  * Everything Planning needs from the engine, assembled on the server:
@@ -35,7 +36,39 @@ export type PlanningData = {
   listsError: string | null;
   /** When the engine last got the lists from Telescopius (epoch seconds). */
   listsFetchedAt: number | null;
+  /** Target plans (Planning → Plans); active ones not in the Library yet join the ranking. */
+  plans: TargetPlanDoc[];
 };
+
+/** Key prefix of an active plan ranked among your targets before it exists in the Library. */
+export const PLAN_KEY = "plan:";
+
+/**
+ * Active plans not in the Library yet, as targets with no data: their planned hours are hours goals,
+ * so they rank by need like any target you are shooting. Linked plans, and plans whose target the
+ * Library already has, are left out (that target is ranked).
+ */
+export function planTargets(plans: TargetPlanDoc[]): PlanTarget[] {
+  return plans
+    // A plan with a Library match waits for you to link it: that target is already ranked.
+    .filter((p) => p.derivedStatus === "active" && !p.linkedRevision && !p.candidates.length)
+    .map((p) => ({
+      id: `${PLAN_KEY}${p.id}`,
+      folder: "",
+      catalogId: p.name,
+      name: p.commonName ?? "Planned",
+      revision: 1,
+      groupId: `plan-${p.id}`,
+      stage: "acquiring",
+      pointing: { ra: p.ra, dec: p.dec },
+      panels: [],
+      lastNight: null,
+      nights: 0,
+      filters: [],
+      goals: Object.fromEntries(Object.entries(p.hours).map(([f, h]) => [f, { mode: "hours" as const, hours: h }])),
+      goalsSource: "dashboard" as const,
+    }));
+}
 
 /** A Telescopius list target as a catalog entry: ours when the vendored catalog knows it, else built from the list. */
 function listInfo(t: ListTarget): CatalogInfo {
@@ -65,11 +98,12 @@ function ideaPool(data: PlanningData): CatalogInfo[] {
 const listedNames = (data: PlanningData) => new Set(data.listed.map((i) => i.name.toLowerCase()));
 
 export async function loadPlanningData(): Promise<EngineResult<PlanningData>> {
-  const [ctx, sky, lists, match] = await Promise.all([
+  const [ctx, sky, lists, match, plans] = await Promise.all([
     engineGet<PlanningContext>("/api/planning/context"),
     engineGet<SkyPayload>("/api/planning/sky"),
     loadTelescopiusLists(),
     engineGet<{ revisions: Record<string, MatchRevision | null> }>("/api/match/summary"),
+    engineGet<{ plans: TargetPlanDoc[] }>("/api/plans"),
   ]);
   if (!ctx.ok) return ctx;
   const context = ctx.data;
@@ -94,6 +128,7 @@ export async function loadPlanningData(): Promise<EngineResult<PlanningData>> {
       lists: lists?.lists ?? [],
       listsError: lists?.error ?? null,
       listsFetchedAt: lists?.fetchedAt ?? null,
+      plans: plans.ok ? plans.data.plans : [],
     },
   };
 }
@@ -115,7 +150,7 @@ export function planFor(
     site,
     date: opts.date,
     rig: data.rig,
-    targets: data.context.targets,
+    targets: [...data.context.targets, ...planTargets(data.plans)],
     catalogFor: data.catalogFor,
     ideas: ideaPool(data),
     listed: listedNames(data),

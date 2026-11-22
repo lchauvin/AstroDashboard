@@ -91,7 +91,11 @@ export default async function TargetPlanPage({ params, searchParams }: { params:
                 <Link href={`/library/${p.target.id}`}>Open in Library</Link>
               </>
             ) : (
-              " · not in your library yet"
+              <>
+                {" "}
+                · not in your library yet ·{" "}
+                <Link href={`/planning/plans/new?q=${encodeURIComponent(catalog?.name ?? p.title)}`}>Create a plan</Link>
+              </>
             )}
           </p>
         </div>

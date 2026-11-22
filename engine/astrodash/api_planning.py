@@ -39,6 +39,10 @@ NOTIFY_DEFAULTS: dict[str, Any] = {
     "moonlit": True,
     # Opened when the notification is tapped, e.g. http://192.168.2.10:3006 (empty: no link).
     "dashboardUrl": "",
+    # Planning → Plans: start dates, windows closing, targets found in the Library (also on the dashboard's bell).
+    "planReminders": True,
+    # Warn this many weeks before an active plan's target sinks below its limit.
+    "closingWeeks": 3,
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -255,9 +259,11 @@ def register(app: FastAPI, state) -> None:
     def _check_notify(n: Any) -> dict[str, Any]:
         if not isinstance(n, dict) or set(n) - set(DEFAULT_SETTINGS["notify"]):
             raise HTTPException(422, detail="notify: unknown fields")
-        for key in ("enabled", "moonlit"):
+        for key in ("enabled", "moonlit", "planReminders"):
             if key in n and not isinstance(n[key], bool):
                 raise HTTPException(422, detail=f"notify.{key} must be true or false")
+        if "closingWeeks" in n and not (isinstance(n["closingWeeks"], int) and not isinstance(n["closingWeeks"], bool) and 1 <= n["closingWeeks"] <= 12):
+            raise HTTPException(422, detail="notify.closingWeeks must be a whole number of weeks, 1 to 12")
         n = {k: v.strip() if isinstance(v, str) else v for k, v in n.items()}
         if "ntfyServer" in n and not (isinstance(n["ntfyServer"], str) and n["ntfyServer"].startswith(("http://", "https://"))):
             raise HTTPException(422, detail="notify.ntfyServer must be an http(s) URL")
@@ -419,6 +425,7 @@ def register(app: FastAPI, state) -> None:
                 "id": rev["id"], "folder": rev["folder"], "catalogId": rev["catalogId"], "name": rev["name"],
                 "revision": rev["revision"], "groupId": rev["groupId"], "stage": rev["stage"]["value"],
                 "pointing": rev["pointing"], "panels": rev["panels"],
+                "panelSeconds": planning.panel_seconds(rev) if rev["panels"] else {},
                 "lastNight": rev["totals"]["last"], "nights": rev["totals"]["nights"],
                 "filters": [{"filter": f, **v} for f, v in per_filter.items()],
                 "goals": _known_goals(stored_goals.get(rev["id"]) or rev.get("goals") or {}),

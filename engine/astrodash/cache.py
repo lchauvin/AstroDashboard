@@ -100,6 +100,24 @@ CREATE TABLE IF NOT EXISTS frame_stars (
     error    TEXT,
     measured REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS target_plans (
+    id      TEXT PRIMARY KEY,
+    data    TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_alerts (
+    id        TEXT PRIMARY KEY,
+    plan_id   TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    title     TEXT NOT NULL,
+    message   TEXT NOT NULL,
+    created   REAL NOT NULL,
+    read      REAL,
+    ntfy_sent REAL,
+    UNIQUE (plan_id, kind, key)
+);
 CREATE TABLE IF NOT EXISTS match_frames (
     path     TEXT PRIMARY KEY,
     size     INTEGER NOT NULL,
@@ -448,3 +466,58 @@ class HeaderCache:
                     )
                 changed += 1
         return changed
+
+    # ------------------------------------------------------------------ target plans (Planning → Plans)
+
+    def target_plans(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT id, data, created, updated FROM target_plans ORDER BY created").fetchall()
+        return [{**json.loads(d), "id": i, "created": c, "updated": u} for i, d, c, u in rows]
+
+    def target_plan(self, plan_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT data, created, updated FROM target_plans WHERE id = ?", (plan_id,)).fetchone()
+        return {**json.loads(row[0]), "id": plan_id, "created": row[1], "updated": row[2]} if row else None
+
+    def save_target_plan(self, plan_id: str, data: dict[str, Any]) -> None:
+        body = {k: v for k, v in data.items() if k not in ("id", "created", "updated")}
+        now = time.time()
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO target_plans(id, data, created, updated) VALUES (?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                (plan_id, json.dumps(body), now, now),
+            )
+
+    def delete_target_plan(self, plan_id: str) -> bool:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM plan_alerts WHERE plan_id = ?", (plan_id,))
+            return self._conn.execute("DELETE FROM target_plans WHERE id = ?", (plan_id,)).rowcount > 0
+
+    def raise_plan_alert(self, alert_id: str, plan_id: str, kind: str, key: str, title: str, message: str) -> bool:
+        """Records an alert once per (plan, kind, key); False when it was already raised."""
+        with self._lock, self._conn:
+            return self._conn.execute(
+                "INSERT OR IGNORE INTO plan_alerts(id, plan_id, kind, key, title, message, created) VALUES (?,?,?,?,?,?,?)",
+                (alert_id, plan_id, kind, key, title, message, time.time()),
+            ).rowcount > 0
+
+    def plan_alerts(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, plan_id, kind, key, title, message, created, read, ntfy_sent FROM plan_alerts "
+                "ORDER BY created DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {"id": i, "planId": p, "kind": k, "key": key, "title": t, "message": m, "created": c, "read": r, "ntfySent": n}
+            for i, p, k, key, t, m, c, r, n in rows
+        ]
+
+    def mark_plan_alerts(self, ids: list[str], field: str) -> int:
+        if field not in ("read", "ntfy_sent") or not ids:
+            return 0
+        with self._lock, self._conn:
+            return self._conn.execute(
+                f"UPDATE plan_alerts SET {field} = ? WHERE {field} IS NULL AND id IN ({','.join('?' * len(ids))})",
+                (time.time(), *ids),
+            ).rowcount

@@ -112,6 +112,36 @@ export function NotifySettings({ saved }: { saved: Settings }) {
         </div>
       ) : null}
 
+      <h3 className="eyebrow" style={{ marginTop: 28 }}>Plan reminders</h3>
+      <p className={styles.hint} style={{ marginTop: 6 }}>
+        Planning → Plans: a plan&apos;s start date, its target found in the Library, an active plan&apos;s target sinking below its limit
+        with hours still missing, and a target coming back into season. They always show on the dashboard&apos;s bell; with this on, they are
+        also sent to the topic above (each one once).
+      </p>
+      <div className={styles.rowFields} style={{ marginTop: 10 }}>
+        <label className={styles.switch}>
+          <input type="checkbox" checked={s.planReminders} onChange={(e) => setS({ ...s, planReminders: e.target.checked })} />
+          Send plan reminders to ntfy
+        </label>
+        <label className={styles.field} style={{ minWidth: 220 }}>
+          <span>Warn before a window closes (weeks)</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={1}
+            max={12}
+            value={s.closingWeeks}
+            onChange={(e) => setS({ ...s, closingWeeks: Math.max(1, Math.min(12, Math.round(Number(e.target.value) || 3))) })}
+          />
+        </label>
+        <button type="button" className="button button-primary" onClick={() => run(() => save(), "Saved.")}>
+          Save
+        </button>
+        <button type="button" className="button" disabled={!saved.ntfyTopic} onClick={() => run(() => call("/api/notify/plans?test=1", "POST"), "Plan test sent: check your phone.")}>
+          Send plan test
+        </button>
+      </div>
+
       <h3 className="eyebrow" style={{ marginTop: 28 }}>When it checks</h3>
       <p className={styles.hint} style={{ marginTop: 6 }}>
         A Windows scheduled task asks the dashboard at 15:00 and 19:30 (install it once with{" "}

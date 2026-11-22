@@ -7,6 +7,7 @@ import { FILTER_NAMES } from "@/lib/planning/rig";
 import type { RatedNight } from "@/server/planning";
 import { MoonGlyph, localTime } from "./bits";
 import styles from "./overview.module.css";
+import { targetHref } from "@/lib/planning/planDoc";
 
 export const nightHref = (date: string, siteId: string) => `/planning/night/${date}?site=${siteId}`;
 
@@ -88,7 +89,7 @@ export function BestPick({ n, siteId }: { n: RatedNight; siteId: string }) {
   const best = n.night.best;
   if (!best) return null;
   return (
-    <Link href={`/planning/target/${encodeURIComponent(best.key)}?site=${siteId}&date=${n.night.date}`} className={styles.pick}>
+    <Link href={targetHref(best.key, `?site=${siteId}&date=${n.night.date}`)} className={styles.pick}>
       <FilterChip filter={best.letter} />
       <span>
         {best.title} <span className={styles.muted}>· {FILTER_NAMES[best.letter]}</span>

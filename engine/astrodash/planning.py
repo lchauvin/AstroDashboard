@@ -153,6 +153,19 @@ def accepted_seconds(rev: dict[str, Any], summaries: list[dict[str, Any]],
     return out, sessions
 
 
+def panel_seconds(rev: dict[str, Any]) -> dict[str, dict[str, float]]:
+    """A mosaic's acquired seconds per panel and filter (sessions left out of the target excluded); {} for a single field."""
+    out: dict[str, dict[str, float]] = {}
+    for s in rev["sessions"]:
+        if s.get("ignored"):
+            continue
+        for g in s["lightGroups"]:
+            if g.get("panel") and g["frames"]:
+                f = out.setdefault(g["panel"], {})
+                f[g["filter"]] = f.get(g["filter"], 0.0) + g["seconds"]
+    return out
+
+
 def session_locations(library) -> list[dict[str, Any]]:
     """Every session with lights and a header location: (lat, lon, date, target)."""
     out = []

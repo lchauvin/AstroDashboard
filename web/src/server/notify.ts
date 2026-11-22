@@ -36,7 +36,7 @@ export type CheckResult = {
   reason: string;
 };
 
-export const NOTIFY_DEFAULTS: NotifySettings = { enabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "", moonlit: true, dashboardUrl: "" };
+export const NOTIFY_DEFAULTS: NotifySettings = { enabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "", moonlit: true, dashboardUrl: "", planReminders: true, closingWeeks: 3 };
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const h = hm;
@@ -86,7 +86,7 @@ export function nightMessage({ night, quality: q, forecast: f }: RatedNight, sit
   };
 }
 
-async function settings(): Promise<NotifySettings> {
+export async function notifySettings(): Promise<NotifySettings> {
   const res = await engineGet<{ settings: { notify?: Partial<NotifySettings> } }>("/api/settings");
   return { ...NOTIFY_DEFAULTS, ...(res.ok ? res.data.settings.notify : {}) };
 }
@@ -107,7 +107,7 @@ export async function publish(s: NotifySettings, m: Message): Promise<void> {
  * "test" always sends (not recorded), "preview" sends nothing.
  */
 export async function checkTonight(mode: "check" | "test" | "preview"): Promise<{ ok: true; result: CheckResult } | { ok: false; status: number; error: string }> {
-  const s = await settings();
+  const s = await notifySettings();
   if (mode !== "preview" && !s.ntfyTopic) return { ok: false, status: 400, error: "Set an ntfy topic in Settings → Notifications first." };
   if (mode === "check" && !s.enabled) return { ok: false, status: 409, error: "Notifications are off (Settings → Notifications)." };
 
