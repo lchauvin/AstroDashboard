@@ -967,3 +967,29 @@ tr.totalRow td {
 .dragging td {
   opacity: 0.45;
 }
+
+/* ---------------------------------------------------------------- exposure lines: share of the total */
+
+/* Takes the table's spare width, so the other columns stay tight around their content. */
+.shareCell {
+  width: 100%;
+  min-width: 140px;
+}
+
+.share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.share .bar {
+  flex: 1;
+  min-width: 60px;
+}
+
+.sharePct {
+  width: 3.5em;
+  text-align: right;
+  font-size: 13px;
+  color: var(--text-secondary);
+}

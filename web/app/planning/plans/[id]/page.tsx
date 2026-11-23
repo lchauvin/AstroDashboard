@@ -146,7 +146,10 @@ export default async function PlanPage({ params }: { params: Promise<Params> }) 
         <div className={styles.sectionHead}>
           <h2 className="section-title">Exposure plan</h2>
         </div>
-        <ExposurePlan plan={plan} letters={letters} progress={v.progress} panels={v.panels} panelProgress={v.panelProgress} />
+        <ExposurePlan plan={plan} letters={letters} progress={v.progress} panels={v.panels} panelProgress={v.panelProgress}
+          nightHours={summary.window?.avgHours ?? null}
+          frameBytes={rig.camera.widthPx * rig.camera.heightPx * 2 + 2880 * 2}
+        />
       </section>
 
       <section className={styles.section}>

@@ -36,6 +36,8 @@ const lineHours = (l: Line) => (lineError(l) ? 0 : (num(l.count) * secs(l.second
 /** Presets: their filters, in the order of the name; narrowband at 300 s, broadband at 60 s. */
 const PRESETS = ["SHO", "SHORGB", "SHOLRGB"] as const;
 const PRESET_SECONDS: Record<string, string> = { S: "300", H: "300", O: "300", L: "60", R: "60", G: "60", B: "60" };
+const fmtBytes = (b: number) => (b >= 1e12 ? `${(b / 1e12).toFixed(1)} TB` : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
+const fmtNights = (n: number) => (n < 0.95 ? `${n.toFixed(1)} night` : `${n.toFixed(1)} nights`);
 const fmtSecs = (s: number) => (s >= 60 && s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 /** A line's frames on each panel: "50 × 5 min", or "≈ 51 × 5 min" when they do not divide evenly. */
 const perPanel = (l: Line, n: number) => {
@@ -58,6 +60,8 @@ export function ExposurePlan({
   progress,
   panels = 1,
   panelProgress = [],
+  nightHours = null,
+  frameBytes = 0,
 }: {
   plan: TargetPlanDoc;
   /** The rig's filters, offered first. */
@@ -67,6 +71,10 @@ export function ExposurePlan({
   panels?: number;
   /** Per panel of the linked revision (a mosaic in the Library). */
   panelProgress?: PanelProgress[];
+  /** Average hours a night above the limit in the window, for the nights each line takes. */
+  nightHours?: number | null;
+  /** Size of one raw frame on disk (16-bit FITS), for the space each line takes. */
+  frameBytes?: number;
 }) {
   const { save, busy, error, savedAt } = usePlanSave(plan.id);
   const savedLines = (plan.exposures ?? []).map(toLine);
@@ -178,6 +186,9 @@ export function ExposurePlan({
                 <th />
                 <th className="num">Exposure (s)</th>
                 <th className="num">Total</th>
+                <th>Share</th>
+                {nightHours ? <th className="num" title={`At ${nightHours.toFixed(1)} h a night, the window's average above the limit`}>Nights</th> : null}
+                {frameBytes ? <th className="num" title="Raw 16-bit FITS frames">Disk</th> : null}
                 {mosaic ? <th className="num">Per panel</th> : null}
                 <th />
               </tr>
@@ -271,6 +282,28 @@ export function ExposurePlan({
                         </>
                       )}
                     </td>
+                    <td className={styles.shareCell}>
+                      {err || !total ? (
+                        <span className={styles.muted}>—</span>
+                      ) : (
+                        <span className={styles.share}>
+                          <span className={styles.bar}>
+                            <span style={{ width: `${(lineHours(l) / total) * 100}%`, background: filterColor(l.filter) }} />
+                          </span>
+                          <span className={`num ${styles.sharePct}`}>{Math.round((lineHours(l) / total) * 100)} %</span>
+                        </span>
+                      )}
+                    </td>
+                    {nightHours ? (
+                      <td className="num" style={{ whiteSpace: "nowrap" }}>
+                        {err ? <span className={styles.muted}>—</span> : fmtNights(lineHours(l) / nightHours)}
+                      </td>
+                    ) : null}
+                    {frameBytes ? (
+                      <td className="num" style={{ whiteSpace: "nowrap" }}>
+                        {err ? <span className={styles.muted}>—</span> : fmtBytes(num(l.count) * frameBytes)}
+                      </td>
+                    ) : null}
                     {mosaic ? (
                       <td className="num" style={{ whiteSpace: "nowrap" }}>
                         {err ? (
@@ -302,6 +335,17 @@ export function ExposurePlan({
                 <td className="num" style={{ whiteSpace: "nowrap" }}>
                   {hm(total)}
                 </td>
+                <td />
+                {nightHours ? (
+                  <td className="num" style={{ whiteSpace: "nowrap" }}>
+                    {fmtNights(total / nightHours)}
+                  </td>
+                ) : null}
+                {frameBytes ? (
+                  <td className="num" style={{ whiteSpace: "nowrap" }}>
+                    {fmtBytes(totalFrames * frameBytes)}
+                  </td>
+                ) : null}
                 {mosaic ? (
                   <td className="num" style={{ whiteSpace: "nowrap" }}>
                     {hm(total / panels)}
