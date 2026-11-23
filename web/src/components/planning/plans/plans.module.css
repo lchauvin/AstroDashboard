@@ -936,3 +936,34 @@ tr.totalRow td {
   grid-column: 1 / -1;
   padding: 0 18px 14px;
 }
+
+/* ---------------------------------------------------------------- exposure lines: reordering */
+
+.gripCell {
+  width: 1%;
+  padding-right: 0 !important;
+}
+
+.grip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  opacity: 0.55;
+  cursor: grab;
+}
+
+.grip:hover,
+.grip:focus-visible {
+  opacity: 1;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.dragging td {
+  opacity: 0.45;
+}

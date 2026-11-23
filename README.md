@@ -109,7 +109,7 @@ Organizer plans you approve are applied by `engine/astrodash/organizer/apply.py`
 Otherwise the engine only lists directories and reads FITS/XISF *headers* (plus the pixels of a
 few raw biases for the sky pedestal, of frames you preview, of lights for the framing check, and of the dark sets you
 add to a light-leak test, which may sit outside the data root). Its own files (header cache, thumbnails, sites, goals,
-settings, star positions, light-leak arrays in `var/leaks`, plan images in `var/plans`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
+settings, star positions, light-leak arrays in `var/leaks`, plan images in `var/plans`, target-page images in `var/targets`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
 file-mutating call outside the allow-list.
 
 ## Tests

@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS target_plans (
     created REAL NOT NULL,
     updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS target_images (
+    id       TEXT PRIMARY KEY,
+    revision TEXT NOT NULL,
+    file     TEXT NOT NULL,
+    caption  TEXT,
+    created  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS target_images_revision ON target_images(revision);
 CREATE TABLE IF NOT EXISTS plan_alerts (
     id        TEXT PRIMARY KEY,
     plan_id   TEXT NOT NULL,
@@ -466,6 +474,36 @@ class HeaderCache:
                     )
                 changed += 1
         return changed
+
+    # ------------------------------------------------------------------ target images (Library target page)
+
+    def target_images(self, revision: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, file, caption FROM target_images WHERE revision = ? ORDER BY created, id", (revision,)
+            ).fetchall()
+        return [{"id": i, "file": f, "caption": c} for i, f, c in rows]
+
+    def add_target_image(self, revision: str, img_id: str, file: str, caption: str | None) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO target_images(id, revision, file, caption, created) VALUES (?,?,?,?,?)",
+                (img_id, revision, file, caption, time.time()),
+            )
+
+    def caption_target_image(self, revision: str, img_id: str, caption: str | None) -> bool:
+        with self._lock, self._conn:
+            return self._conn.execute(
+                "UPDATE target_images SET caption = ? WHERE id = ? AND revision = ?", (caption, img_id, revision)
+            ).rowcount > 0
+
+    def delete_target_image(self, revision: str, img_id: str) -> str | None:
+        """Forgets the image; returns its file name (the caller removes the file in var/)."""
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT file FROM target_images WHERE id = ? AND revision = ?", (img_id, revision)).fetchone()
+            if row:
+                self._conn.execute("DELETE FROM target_images WHERE id = ?", (img_id,))
+        return row[0] if row else None
 
     # ------------------------------------------------------------------ target plans (Planning → Plans)
 

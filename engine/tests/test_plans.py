@@ -165,3 +165,25 @@ def test_plans_api_end_to_end(data_root, tmp_path):
         assert client.delete(f"/api/plans/{pid}").json()["ok"]
         assert not (tmp_path / "var" / "plans" / pid).exists()
         assert client.get(f"/api/plans/{pid}").status_code == 404
+
+
+def test_target_images_api(data_root, tmp_path):
+    cfg = Config(data_root=data_root, db_path=tmp_path / "var" / "astrodash.db")
+    app = create_app(cfg, scan_on_start=False)
+    with TestClient(app) as client:
+        client.app.state.engine.rescan()
+        rev = next(iter(client.app.state.engine.library.revisions.values()))["id"]
+        base = f"/api/revisions/{rev}/images"
+        assert client.get(base).json() == {"images": []}
+        assert client.post("/api/revisions/nope/images", content=PNG).status_code == 404
+        assert client.post(base, content=b"<svg/>").status_code == 415
+        img = client.post(f"{base}?caption=+ref+", content=PNG).json()["images"][0]
+        assert img["caption"] == "ref"
+        assert client.get(f"{base}/{img['file']}").content == PNG
+        assert client.get(f"{base}/..%2F..%2Fastrodash.db").status_code == 404
+        assert client.put(f"{base}/{img['id']}", json={"caption": "Ha"}).json()["images"][0]["caption"] == "Ha"
+        files = list((tmp_path / "var" / "targets").rglob("*.png"))
+        assert len(files) == 1
+        assert client.delete(f"{base}/{img['id']}").json() == {"images": []}
+        assert not files[0].exists()
+        assert client.delete(f"{base}/{img['id']}").status_code == 404

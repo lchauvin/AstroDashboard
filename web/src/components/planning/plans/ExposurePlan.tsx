@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, X } from "lucide-react";
+import { GripVertical, Plus, X } from "lucide-react";
 import { useState } from "react";
 
 import { FilterChip } from "@/components/ui";
@@ -33,6 +33,9 @@ const lineError = (l: Line): string | null => {
   return null;
 };
 const lineHours = (l: Line) => (lineError(l) ? 0 : (num(l.count) * secs(l.seconds)) / 3600);
+/** Presets: their filters, in the order of the name; narrowband at 300 s, broadband at 60 s. */
+const PRESETS = ["SHO", "SHORGB", "SHOLRGB"] as const;
+const PRESET_SECONDS: Record<string, string> = { S: "300", H: "300", O: "300", L: "60", R: "60", G: "60", B: "60" };
 const fmtSecs = (s: number) => (s >= 60 && s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 /** A line's frames on each panel: "50 × 5 min", or "≈ 51 × 5 min" when they do not divide evenly. */
 const perPanel = (l: Line, n: number) => {
@@ -68,6 +71,9 @@ export function ExposurePlan({
   const { save, busy, error, savedAt } = usePlanSave(plan.id);
   const savedLines = (plan.exposures ?? []).map(toLine);
   const [lines, setLines] = useState<Line[]>(savedLines);
+  // Reordering: the row being dragged (by its grip), and whether a grip is pressed (only then is the row draggable).
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [armed, setArmed] = useState<string | null>(null);
   const options = [...letters, ...FILTER_LETTERS.filter((l) => !letters.includes(l))];
   const [adding, setAdding] = useState<string>(options[0] ?? "L");
   const addChoices: FilterOption[] = options.map((o) => ({ value: o, label: FILTER_NAMES[o] ?? o, note: letters.length && !letters.includes(o) ? "not in the rig" : undefined }));
@@ -90,6 +96,21 @@ export function ExposurePlan({
     // A new line starts with the exposure of the last line in that filter, if any.
     const prev = [...lines].reverse().find((l) => l.filter === adding);
     setLines([...lines, { id: newId(), filter: adding, count: "", seconds: prev?.seconds ?? "" }]);
+  };
+  /** Moves a line to another position (drag, or arrow keys on its grip). */
+  const move = (id: string, to: number) =>
+    setLines((ls) => {
+      const from = ls.findIndex((l) => l.id === id);
+      if (from < 0 || to < 0 || to >= ls.length || from === to) return ls;
+      const next = [...ls];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    });
+  /** Adds a line for each of the preset's filters not in the plan yet; the frames are left for you to fill. */
+  const addPreset = (preset: string) => {
+    const have = new Set(lines.map((l) => l.filter));
+    const missing = [...preset].filter((f) => !have.has(f));
+    setLines([...lines, ...missing.map((f) => ({ id: newId(), filter: f, count: "", seconds: PRESET_SECONDS[f] }))]);
   };
   const submit = () => {
     if (invalid || !dirty) return;
@@ -123,6 +144,20 @@ export function ExposurePlan({
         <button type="button" className="button" onClick={add} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <Plus size={14} strokeWidth={1.8} aria-hidden /> Add filter
         </button>
+        <span className={styles.muted} style={{ fontSize: 13, marginLeft: 8, marginRight: -8 }}>
+          Presets:
+        </span>
+        {PRESETS.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className="button"
+            onClick={() => addPreset(p)}
+            title={`Adds ${[...p].map((f) => FILTER_NAMES[f] ?? f).join(", ")} (narrowband 300 s, broadband 60 s); filters already in the plan are skipped`}
+          >
+            {p}
+          </button>
+        ))}
         <span style={{ flex: 1 }} />
         {error ? <span className={styles.error}>{error}</span> : null}
         {!dirty && savedAt ? <span className={styles.ok}>Saved.</span> : null}
@@ -137,6 +172,7 @@ export function ExposurePlan({
           <table className={`table ${styles.expTable}`}>
             <thead>
               <tr>
+                <th aria-label="Order" />
                 <th>Filter</th>
                 <th className="num">Frames</th>
                 <th />
@@ -147,11 +183,50 @@ export function ExposurePlan({
               </tr>
             </thead>
             <tbody>
-              {lines.map((l) => {
+              {lines.map((l, i) => {
                 const err = errors.get(l.id);
                 const touched = l.count !== "" && l.seconds !== "";
                 return (
-                  <tr key={l.id}>
+                  <tr
+                    key={l.id}
+                    className={dragId === l.id ? styles.dragging : undefined}
+                    draggable={armed === l.id}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", l.id);
+                      setDragId(l.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragId) return;
+                      e.preventDefault();
+                      if (dragId !== l.id) move(dragId, i);
+                    }}
+                    onDrop={(e) => e.preventDefault()}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setArmed(null);
+                    }}
+                  >
+                    <td className={styles.gripCell}>
+                      <button
+                        type="button"
+                        className={styles.grip}
+                        aria-label={`Move the ${FILTER_NAMES[l.filter] ?? l.filter} line (line ${i + 1} of ${lines.length}); arrow keys move it`}
+                        title="Drag to reorder (or focus and press ↑ ↓)"
+                        onMouseDown={() => setArmed(l.id)}
+                        onMouseUp={() => setArmed(null)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                          e.preventDefault();
+                          const btn = e.currentTarget;
+                          move(l.id, i + (e.key === "ArrowUp" ? -1 : 1));
+                          // Keep the focus on the grip of the moved line.
+                          requestAnimationFrame(() => btn.focus());
+                        }}
+                      >
+                        <GripVertical size={15} strokeWidth={1.8} aria-hidden />
+                      </button>
+                    </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <FilterChip filter={l.filter} /> {FILTER_NAMES[l.filter] ?? l.filter}
                     </td>
@@ -219,6 +294,7 @@ export function ExposurePlan({
             </tbody>
             <tfoot>
               <tr className={styles.totalRow}>
+                <td />
                 <td>Total</td>
                 <td className="num">{totalFrames}</td>
                 <td />

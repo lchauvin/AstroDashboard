@@ -6,7 +6,9 @@ import { Checklist } from "@/components/Checklist";
 import { EngineNotice } from "@/components/EngineNotice";
 import { FilterIntegration } from "@/components/FilterIntegration";
 import { SessionMatrix } from "@/components/SessionMatrix";
+import { TargetImages } from "@/components/TargetImages";
 import { TelescopiusCard } from "@/components/TelescopiusCard";
+import type { GalleryImage } from "@/components/ImageGallery";
 import { Badge, Marks, StatTile } from "@/components/ui";
 import { GoalsEditor } from "@/components/planning/GoalsEditor";
 import { engineGet } from "@/lib/engine";
@@ -45,7 +47,11 @@ export default async function TargetPage({ params }: { params: Promise<{ rev: st
   // Acquired = everything shot; rejected and quarantined lights are only taken off the usable time.
   const acquired = t.acquiredSeconds ?? t.seconds;
   // Goals: the same model and editor as Planning, at the default site.
-  const [planning, telescopius] = await Promise.all([loadPlanningData(), loadTelescopiusObject(rev.catalogId, rev.name)]);
+  const [planning, telescopius, imagesRes] = await Promise.all([
+    loadPlanningData(),
+    loadTelescopiusObject(rev.catalogId, rev.name),
+    engineGet<{ images: GalleryImage[] }>(`/api/revisions/${encodeURIComponent(rev.id)}/images`),
+  ]);
   const one = planning.ok ? planOne(planning.data, rev.id, null, isoDate(new Date()), 0) : null;
 
   return (
@@ -190,28 +196,10 @@ export default async function TargetPage({ params }: { params: Promise<{ rev: st
         </section>
       ) : null}
 
-      {rev.wbppMasters.length || rev.legacyStages.length || rev.finishedFiles ? (
-        <section className={styles.block}>
-          <h2 className="section-title">Processing</h2>
-          <ul className={styles.plainList}>
-            {rev.wbppMasters.map((w) => (
-              <li key={w}>
-                WBPP masters in <span className="mono">{w}</span>
-              </li>
-            ))}
-            {rev.legacyStages.length ? (
-              <li>
-                Legacy manual-pipeline folders with files: <span className="mono">{rev.legacyStages.join(", ")}</span>
-              </li>
-            ) : null}
-            {rev.finishedFiles ? (
-              <li>
-                <span className="num">{rev.finishedFiles}</span> files in <span className="mono">.Finished</span>
-              </li>
-            ) : null}
-          </ul>
-        </section>
-      ) : null}
+      <section className={styles.block}>
+        <h2 className="section-title">Images</h2>
+        <TargetImages revId={rev.id} images={imagesRes.ok ? imagesRes.data.images : []} />
+      </section>
     </main>
   );
 }

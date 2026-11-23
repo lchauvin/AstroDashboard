@@ -32,6 +32,10 @@ WRITE_ALLOWED = {
     ("api_plans.py", "tmp.replace(out)"),
     ("api_plans.py", "plan_img.unlink(missing_ok=True)"),
     ("api_plans.py", "plan_dir.rmdir()"),
+    # var/targets only: a Library target's images (api_target_images.py checks the file name pattern)
+    ("api_target_images.py", "tmp.write_bytes(data)"),
+    ("api_target_images.py", "tmp.replace(out)"),
+    ("api_target_images.py", "target_img.unlink(missing_ok=True)"),
     # the null device only: stdout/stderr for the sky monitor under pythonw, which has none
     ("skymonitor.py", 'open(os.devnull, "w", encoding="utf-8")'),
 }
