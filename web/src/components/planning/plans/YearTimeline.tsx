@@ -11,6 +11,7 @@ export type TimelineRow = {
   title: string;
   status: PlanStatus;
   startDate: string | null;
+  endDate: string | null;
   minHours: number;
   limit: number;
   siteName: string;
@@ -76,6 +77,7 @@ export function YearTimeline({ rows, dates, newMoons, months }: { rows: Timeline
         {rows.map((r, k) => {
           const y = HEAD + k * ROW_H;
           const s = r.startDate ? idx.get(r.startDate) : undefined;
+          const e = r.endDate ? idx.get(r.endDate) : undefined;
           const dim = r.status === "done" || r.status === "archived";
           return (
             <g key={r.id} opacity={dim ? 0.45 : 1}>
@@ -95,6 +97,7 @@ export function YearTimeline({ rows, dates, newMoons, months }: { rows: Timeline
                 ) : null,
               )}
               {s != null && s >= 0 ? <line x1={x(s)} x2={x(s)} y1={y + 2} y2={y + ROW_H - 2} className={styles.startFlag} /> : null}
+              {e != null && e >= 0 ? <line x1={x(e + 1)} x2={x(e + 1)} y1={y + 2} y2={y + ROW_H - 2} className={styles.endFlag} /> : null}
             </g>
           );
         })}
@@ -132,6 +135,10 @@ export function YearTimeline({ rows, dates, newMoons, months }: { rows: Timeline
         <span>
           <i className={styles.keyStart} />
           Start date
+        </span>
+        <span>
+          <i className={styles.keyEnd} />
+          End date
         </span>
         <span>┊ New moon</span>
         <span className={styles.readout} aria-live="polite">

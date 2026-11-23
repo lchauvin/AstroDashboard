@@ -27,6 +27,14 @@ def test_normalize_validates_and_keeps_link_fields():
         plans.normalize({"ra": 1, "dec": 1})
 
 
+def test_end_date():
+    base = {"name": "x", "ra": 10, "dec": 0, "startDate": "2026-12-01"}
+    assert plans.normalize(base)["endDate"] is None
+    assert plans.normalize({**base, "endDate": "2027-03-01"})["endDate"] == "2027-03-01"
+    with pytest.raises(plans.PlanError):
+        plans.normalize({**base, "endDate": "2026-11-30"})
+
+
 def test_exposures_set_hours_per_filter():
     p = plans.normalize({"name": "x", "ra": 10, "dec": 0, "exposures": [
         {"filter": "B", "count": 30, "seconds": 60}, {"filter": "B", "count": 150, "seconds": 300},

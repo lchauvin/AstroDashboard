@@ -99,9 +99,12 @@ def normalize(body: dict[str, Any], existing: dict[str, Any] | None = None) -> d
         "minAlt": _number(merged, "minAlt", 0, 89),
         "minHours": _number(merged, "minHours", 0, 12) if merged.get("minHours") is not None else 1.0,
         "startDate": _date(merged, "startDate"),
+        "endDate": _date(merged, "endDate"),
         "notes": (merged.get("notes") or "")[:MAX_NOTES] if isinstance(merged.get("notes") or "", str) else "",
         "status": merged.get("status") if merged.get("status") in MANUAL_STATUS else None,
     }
+    if out["startDate"] and out["endDate"] and out["endDate"] < out["startDate"]:
+        raise PlanError("the end date is before the start date")
     if out["ra"] == 360:
         out["ra"] = 0.0
     aliases = merged.get("aliases") or []

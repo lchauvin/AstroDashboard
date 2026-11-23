@@ -94,7 +94,10 @@ export function viewPlan(data: PlanningData, plan: TargetPlanDoc, today = isoDat
   const summary = summarize(nights, wins, from, limit, plan.minHours);
   const target = plan.linkedRevision ? (data.context.targets.find((t) => t.id === plan.linkedRevision) ?? null) : null;
   const progress = planProgress(plan, target);
-  const plannedHours = progress.reduce((a, p) => a + p.planned, 0);
+  // From the exposure lines when there are some: the stored hours per filter are rounded to 0.01 h each.
+  const plannedHours = plan.exposures?.length
+    ? plan.exposures.reduce((a, e) => a + (e.count * e.seconds) / 3600, 0)
+    : progress.reduce((a, p) => a + p.planned, 0);
   const missingHours = progress.reduce((a, p) => a + p.missing, 0);
   return {
     plan,

@@ -8,7 +8,7 @@ import { LinkBanner } from "@/components/planning/plans/LinkBanner";
 import { PlanImages } from "@/components/planning/plans/PlanImages";
 import { PlanningNav } from "@/components/planning/plans/PlanningNav";
 import { PlanNotes, PlanLinks } from "@/components/planning/plans/NotesLinks";
-import { PlanSettings } from "@/components/planning/plans/PlanSettings";
+import { PlanActions, PlanOverview } from "@/components/planning/plans/PlanSettings";
 import { StatusBadge } from "@/components/planning/plans/StatusBadge";
 import { VisibilityChart } from "@/components/planning/plans/VisibilityChart";
 import styles from "@/components/planning/plans/plans.module.css";
@@ -69,7 +69,31 @@ export default async function PlanPage({ params }: { params: Promise<Params> }) 
   const sites = data.context.sites.map((s) => ({ id: s.id, name: s.name, minAlt: s.minAlt, isDefault: s.isDefault }));
   const st = plan.derivedStatus;
   const startIn = plan.startDate ? daysBetween(today, plan.startDate) : null;
-  const rem = summary.remaining;
+  const datesNote = [
+    startIn == null
+      ? "Set a start date to get a reminder (dashboard and ntfy)."
+      : startIn > 0
+        ? `Reminder in ${startIn} day${startIn === 1 ? "" : "s"}.`
+        : startIn === 0
+          ? "Starts today."
+          : `Started ${-startIn} day${startIn === -1 ? "" : "s"} ago.`,
+    plan.endDate && summary.window && plan.endDate > summary.window.end ? `Ends after the window closes (${fmt(summary.window.end, false)}).` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const fullNights = summary.window && summary.window.avgHours > 0 ? Math.ceil(v.plannedHours / summary.window.avgHours) : null;
+  const plannedNote = [
+    v.plannedHours <= 0
+      ? "No hours planned yet."
+      : plan.linkedRevision
+        ? `${hm(v.plannedHours - v.missingHours)} done, ${hm(v.missingHours)} to go.`
+        : fullNights != null
+          ? `About ${fullNights} full night${fullNights === 1 ? "" : "s"} at ${summary.window!.avgHours.toFixed(1)} h a night.`
+          : "The target is never up long enough at this limit.",
+    v.panels > 1 && v.plannedHours > 0 ? `${mosaicLabel(plan)}: ${hm(v.plannedHours / v.panels)} a panel.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   // The night-by-night target page needs a catalog (or Telescopius list) entry for the target.
   const ideaName = findCatalog(plan.catalogId, plan.name, plan.commonName)?.name ?? data.listed.find((i) => i.name === (plan.catalogId ?? plan.name))?.name ?? null;
 
@@ -98,57 +122,27 @@ export default async function PlanPage({ params }: { params: Promise<Params> }) 
             ) : null}
           </p>
         </div>
+        <PlanActions plan={plan} />
       </div>
 
-      <PlanSettings plan={plan} sites={sites} />
+      <PlanOverview
+        plan={plan}
+        sites={sites}
+        suggestedEnd={summary.window?.end ?? null}
+        datesNote={datesNote}
+        window={{
+          label: v.from > today ? (summary.inWindow ? "Window at the start" : "Next window after the start") : summary.inWindow ? "Window, now" : "Next window",
+          range: summary.window ? `${fmt(summary.window.start, false)} – ${fmt(summary.window.end, false)}` : "None",
+          detail: summary.window
+            ? `${summary.window.nights} nights · avg ${summary.window.avgHours.toFixed(1)} h · peak ${Math.round(summary.window.peakAlt)}°`
+            : `Never above ${Math.round(v.limit)}° for ${hm(plan.minHours)} at ${site.name}.`,
+        }}
+        planned={{ total: hm(v.plannedHours), note: plannedNote }}
+      />
       <LinkBanner plan={plan} />
 
-      <section className={`framed ${styles.summary}`} style={{ marginTop: 22 }} aria-label="Summary">
-        <Marks />
-        <div className={styles.summaryCell}>
-          <div className="eyebrow">Start</div>
-          <div className={`${styles.big} num`}>{plan.startDate ? fmt(plan.startDate) : "No date"}</div>
-          <div className={styles.small}>
-            {startIn == null
-              ? "Set a start date to get a reminder (dashboard and ntfy)."
-              : startIn > 0
-                ? `In ${startIn} day${startIn === 1 ? "" : "s"}: you get a reminder that day.`
-                : startIn === 0
-                  ? "Today."
-                  : `Started ${-startIn} day${startIn === -1 ? "" : "s"} ago.`}
-          </div>
-        </div>
-        <div className={styles.summaryCell}>
-          <div className="eyebrow">{v.from > today ? (summary.inWindow ? "Window at the start" : "Next window after the start") : summary.inWindow ? "Window, now" : "Next window"}</div>
-          <div className={`${styles.big} num`}>{summary.window ? `${fmt(summary.window.start, false)} – ${fmt(summary.window.end, false)}` : "None"}</div>
-          <div className={styles.small}>
-            {summary.window
-              ? `Above ${Math.round(v.limit)}° for ≥ ${hm(plan.minHours)} in darkness, ${summary.window.nights} nights, avg ${summary.window.avgHours.toFixed(1)} h, peak ${Math.round(summary.window.peakAlt)}°.`
-              : `Never above ${Math.round(v.limit)}° long enough at ${site.name}.`}
-          </div>
-        </div>
-        <div className={styles.summaryCell}>
-          <div className="eyebrow">{plan.startDate && plan.startDate > today ? "From the start date" : "From tonight"}</div>
-          <div className={`${styles.big} num`}>{rem ? hm(rem.hours) : "—"}</div>
-          <div className={styles.small}>{rem ? `${rem.nights} nights left in the window, ${hm(rem.moonlessHours)} of it moonless.` : "Nothing left in a window."}</div>
-        </div>
-        <div className={styles.summaryCell}>
-          <div className="eyebrow">Planned</div>
-          <div className={`${styles.big} num`}>{hm(v.plannedHours)}</div>
-          <div className={styles.small}>
-            {v.plannedHours > 0
-              ? plan.linkedRevision
-                ? `${hm(v.plannedHours - v.missingHours)} done, ${hm(v.missingHours)} to go.`
-                : rem && rem.hours > 0
-                  ? `${Math.round((v.plannedHours / rem.hours) * 100)} % of the usable hours left.`
-                  : "No usable hours to put them in."
-              : "No hours planned yet."}
-            {v.panels > 1 && v.plannedHours > 0 ? ` ${mosaicLabel(plan)}: ${hm(v.plannedHours / v.panels)} a panel.` : ""}
-          </div>
-        </div>
-      </section>
 
-      <section className={styles.section}>
+      <section className={styles.section} id="exposure">
         <div className={styles.sectionHead}>
           <h2 className="section-title">Exposure plan</h2>
         </div>

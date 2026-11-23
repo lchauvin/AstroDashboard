@@ -40,6 +40,8 @@ export type TargetPlanDoc = {
   /** A night counts as available with at least this many hours above the limit, in darkness. */
   minHours: number;
   startDate: string | null;
+  /** When you mean to stop (empty: open-ended). Shown on the plan, the list and the timeline. */
+  endDate?: string | null;
   notes: string;
   links: PlanLink[];
   images: PlanImage[];

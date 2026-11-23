@@ -43,6 +43,7 @@ export default async function PlansPage() {
     title: planTitle(v.plan),
     status: v.plan.derivedStatus,
     startDate: v.plan.startDate,
+    endDate: v.plan.endDate ?? null,
     minHours: v.plan.minHours,
     limit: v.limit,
     siteName: v.site.name,
@@ -105,7 +106,7 @@ export default async function PlansPage() {
                   <thead>
                     <tr>
                       <th>Target</th>
-                      <th>Start</th>
+                      <th>Dates</th>
                       <th>Window</th>
                       <th>
                         Hours planned{g.status === "shooting" ? " · done" : ""}
@@ -132,6 +133,7 @@ export default async function PlansPage() {
                           </td>
                           <td className="num" style={{ whiteSpace: "nowrap" }}>
                             {p.startDate ? fmt(p.startDate, p.startDate.slice(0, 4) !== today.slice(0, 4)) : "—"}
+                            {p.endDate ? <div className={styles.sub}>to {fmt(p.endDate, p.endDate.slice(0, 4) !== today.slice(0, 4))}</div> : null}
                           </td>
                           <td style={{ whiteSpace: "nowrap" }}>
                             {w ? `${fmt(w.start)} – ${fmt(w.end, true)}` : <span className={styles.muted}>never above {Math.round(v.limit)}°</span>}
