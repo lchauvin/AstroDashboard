@@ -12,7 +12,8 @@
     "check:ephemeris": "node --import tsx scripts/verify-ephemeris.ts",
     "check:planner": "node --import tsx scripts/verify-planner.ts",
     "check:visibility": "node --import tsx scripts/verify-visibility.ts",
-    "verify": "npm run typecheck && npm run check:snr && npm run check:ephemeris && npm run check:planner && npm run check:visibility"
+    "check:horizon": "node --import tsx scripts/verify-horizon-edit.ts",
+    "verify": "npm run typecheck && npm run check:snr && npm run check:ephemeris && npm run check:planner && npm run check:visibility && npm run check:horizon"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",

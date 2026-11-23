@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, api_framing, api_leaks, api_live, api_match, api_organizer, api_planning, api_plans, api_target_images, api_telescopius, planning
+from . import __version__, api_framing, api_horizon, api_leaks, api_live, api_match, api_organizer, api_planning, api_plans, api_target_images, api_telescopius, planning
 from .api_framing import FramingService
 from .api_match import MatchService
 from .cache import HeaderCache
@@ -445,6 +445,7 @@ def create_app(cfg: Config, scan_on_start: bool = True, diagnostics_runner=None,
 
     api_planning.register(app, state)
     api_live.register(app, state)
+    api_horizon.register(app, state)
     if sim_router is not None:
         app.include_router(sim_router)
     api_organizer.register(app, state)

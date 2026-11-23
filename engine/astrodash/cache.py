@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS sites (
     created REAL NOT NULL,
     updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS horizon_scans (
+    id      TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    data    TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS goals (
     revision TEXT PRIMARY KEY,
     data     TEXT NOT NULL,
@@ -338,6 +345,35 @@ class HeaderCache:
         """Removes a site record from the dashboard database (never touches the data root)."""
         with self._lock, self._conn:
             return self._conn.execute("DELETE FROM sites WHERE id = ?", (site_id,)).rowcount > 0
+
+    def horizon_scans(self, site_id: str | None = None) -> list[dict[str, Any]]:
+        """Horizon scans (Settings › Sites), newest first."""
+        with self._lock:
+            if site_id is None:
+                rows = self._conn.execute("SELECT data FROM horizon_scans ORDER BY created DESC").fetchall()
+            else:
+                rows = self._conn.execute("SELECT data FROM horizon_scans WHERE site_id = ? ORDER BY created DESC",
+                                          (site_id,)).fetchall()
+        return [json.loads(d) for (d,) in rows]
+
+    def horizon_scan(self, scan_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT data FROM horizon_scans WHERE id = ?", (scan_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_horizon_scan(self, scan_id: str, site_id: str, data: dict[str, Any]) -> None:
+        now = time.time()
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO horizon_scans(id, site_id, data, created, updated) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                (scan_id, site_id, json.dumps(data), now, now),
+            )
+
+    def delete_horizon_scan(self, scan_id: str) -> bool:
+        """Removes a scan record from the dashboard database (its tiles in var/ are removed by the caller)."""
+        with self._lock, self._conn:
+            return self._conn.execute("DELETE FROM horizon_scans WHERE id = ?", (scan_id,)).rowcount > 0
 
     def goals(self) -> dict[str, dict[str, Any]]:
         with self._lock:

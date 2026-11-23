@@ -106,10 +106,10 @@ class NinaRest:
             return body.get("Response")
         return body
 
-    async def get_bytes(self, path: str, **params: Any) -> tuple[bytes, str]:
+    async def get_bytes(self, path: str, timeout: float = 30.0, **params: Any) -> tuple[bytes, str]:
         clean = {k: v for k, v in params.items() if v is not None}
         try:
-            resp = await self._client.get(path, params=clean, timeout=30.0)
+            resp = await self._client.get(path, params=clean, timeout=timeout)
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise NinaUnavailable(f"{path}: {type(exc).__name__}") from exc
@@ -180,6 +180,47 @@ class NinaRest:
 
     async def guider_start(self) -> None:
         await self.get("/equipment/guider/start", timeout=120.0, calibrate="false")
+
+    # -------------------------------------------------- horizon scan (only ever on a click, never with a sequence running)
+
+    async def slew(self, ra: float, dec: float, timeout: float = 300.0) -> None:
+        """Slew to J2000 RA/Dec (deg) without centring, waiting for the mount to get there."""
+        body = await self.get("/equipment/mount/slew", timeout=timeout, raw=True, ra=f"{ra:.6f}", dec=f"{dec:.6f}",
+                              waitForResult="true", center="false")
+        if not isinstance(body, dict):
+            raise NinaError("/equipment/mount/slew: unexpected answer")
+        if body.get("Error") or int(body.get("StatusCode") or 200) >= 400:
+            raise NinaError(f"/equipment/mount/slew: {body.get('Error') or body.get('StatusCode')}")
+
+    async def mount_info(self) -> dict:
+        info = await self.get("/equipment/mount/info")
+        return info if isinstance(info, dict) else {}
+
+    async def capture(self, duration: float, gain: int | None = None, solve: bool = False, scale: float = 0.25,
+                      timeout: float | None = None) -> tuple[bytes, dict | None]:
+        """A snapshot (not saved to disk): (PNG of the image resized by `scale`, plate-solve result or None).
+        With `solve` the image is solved first (NINA's plate solver, `PlateSolveResult`), then fetched."""
+        wait = timeout or duration + 120.0
+        if solve:
+            body = await self.get("/equipment/camera/capture", timeout=wait + 120.0, duration=f"{duration:g}",
+                                  gain=gain, solve="true", waitForResult="true", omitImage="true")
+            result = body.get("PlateSolveResult") if isinstance(body, dict) else None
+            png, _ = await self.get_bytes("/equipment/camera/capture", timeout=60.0, getResult="true", stream="true",
+                                          resize="true", scale=f"{scale:g}")
+            return png, result if isinstance(result, dict) else None
+        png, _ = await self.get_bytes("/equipment/camera/capture", timeout=wait, duration=f"{duration:g}", gain=gain,
+                                      waitForResult="true", stream="true", resize="true", scale=f"{scale:g}")
+        return png, None
+
+    async def change_filter(self, filter_id: int) -> None:
+        await self.get("/equipment/filterwheel/change-filter", timeout=120.0, filterId=int(filter_id))
+
+    async def profile(self) -> dict:
+        """The active profile (`TelescopeSettings.FocalLength`, `CameraSettings.PixelSize`, …)."""
+        p = await self.get("/profile/show", active="true")
+        if isinstance(p, list):
+            p = next((x for x in p if isinstance(x, dict) and x.get("IsActive")), p[0] if p else {})
+        return p if isinstance(p, dict) else {}
 
     async def image_jpeg(self, index: int, scale: float = 0.5) -> tuple[bytes, str]:
         # No `debayer`: on a mono camera NINA answers debayer=true with "Unknown error".

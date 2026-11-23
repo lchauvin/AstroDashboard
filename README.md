@@ -47,6 +47,20 @@ auto-ingest routing don't change. Any name the target had on the revision's nigh
 sequence now called "IC 405"). How close nights land is still limited by NINA's pointing tolerance (Options › Plate solving):
 1′ is about 25 px at 2.4″/px.
 
+**Horizon scan** (Settings › Sites › Edit › Scan with the telescope…): on a clear, dark night with NINA's sequence stopped,
+the mount steps around the horizon taking short snapshots through NINA (`/equipment/camera/capture`, not saved) and the
+dashboard finds where the stars stop. The first frame is plate solved by NINA: the camera angle says which way is up in the
+frames (turned half a turn on the other side of the pier) and the pointing error is corrected from then on. Columns are spaced
+by the frame's real width at that altitude (field of view from NINA's camera and profile) with an overlap; each frame is cut into
+azimuth bins and the horizon is measured inside it, so a column usually takes one frame, started where its neighbour found the
+edge. A reference frame at the ceiling every 30° gives the sky's star density; an area is obstructed only when it has no stars
+at all (fewer than expected — a light dome, haze — stays sky, marked amber); no stars 20° higher either means cloud, skipped.
+Refused with the sun above −12°, a sequence running, a Center on it under way, or the mount set up elsewhere than the site;
+never pointed below the site's scan floor or into its no-go azimuths. PHD2 is stopped if it guides; at the end the filter is put
+back and the mount slewed back where it was. The panorama fills in live (frames reprojected on an az × alt grid, in
+`var/horizon-scans/`); the result can be corrected with brushes and a line tool, then goes into the site's horizon editor as a
+draft — saved only with the site. `--fake-observatory` simulates a sky with trees, a lit roof and a light dome.
+
 ## Run
 
 Two services (registered in `project-dashboard.json`). `.\start.ps1` (or double-click `start.cmd`) starts both,

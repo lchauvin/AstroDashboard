@@ -3,12 +3,14 @@
 import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, FileUp, MapPin, Plus, Star, Trash2, Upload } from "lucide-react";
+import { Download, FileUp, MapPin, Plus, ScanLine, Star, Trash2, Upload } from "lucide-react";
 
 import { readFrameSite, type FrameSite } from "@/lib/planning/frameHeader";
 import { BORTLE_BANDS, bortleFromSqm, distanceKm, formatLatLon, parseLatLon, sqmFromBortle } from "@/lib/planning/sites";
 import type { HorizonPoint, Site } from "@/lib/planning/types";
+import { LiveModal } from "../live/LiveModal";
 import { Marks } from "../ui";
+import { HorizonScan, type ScanLimits } from "./HorizonScan";
 import type { Suggestion } from "./SitesMap";
 import styles from "./settings.module.css";
 
@@ -29,9 +31,12 @@ type Draft = {
   isDefault: boolean;
   notes: string;
   calibrateSince: string;
+  scanLimits: ScanLimits;
 };
 
-const emptyDraft = (lat = "", lon = ""): Draft => ({ id: null, name: "", lat, lon, elevation: "", sqm: "18", minAlt: "20", horizon: [], isDefault: false, notes: "", calibrateSince: "" });
+const DEFAULT_LIMITS: ScanLimits = { floor: 10, noGo: [] };
+
+const emptyDraft = (lat = "", lon = ""): Draft => ({ id: null, name: "", lat, lon, elevation: "", sqm: "18", minAlt: "20", horizon: [], isDefault: false, notes: "", calibrateSince: "", scanLimits: DEFAULT_LIMITS });
 const fromSite = (s: Site): Draft => ({
   id: s.id,
   name: s.name,
@@ -44,6 +49,7 @@ const fromSite = (s: Site): Draft => ({
   isDefault: s.isDefault,
   notes: s.notes,
   calibrateSince: s.calibrateSince ?? "",
+  scanLimits: s.scanLimits ?? DEFAULT_LIMITS,
 });
 
 async function api(path: string, method: string, body?: unknown) {
@@ -66,6 +72,7 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [frame, setFrame] = useState<(FrameSite & { file: string }) | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -100,6 +107,7 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
         isDefault: draft.isDefault,
         notes: draft.notes,
         calibrateSince: draft.calibrateSince || null,
+        scanLimits: draft.scanLimits,
       };
       if (draft.id) await api(`/api/sites/${draft.id}`, "PUT", body);
       else await api("/api/sites", "POST", body);
@@ -323,8 +331,17 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
 
             <div className={styles.field}>
               <span>Horizon profile (optional): obstruction altitude by azimuth, interpolated</span>
-              <HorizonEditor points={draft.horizon} minAlt={Number(draft.minAlt) || 0} onChange={(horizon) => setDraft({ ...draft, horizon })} />
+              <HorizonEditor points={draft.horizon} minAlt={Number(draft.minAlt) || 0} learned={learnedBins} onChange={(horizon) => setDraft({ ...draft, horizon })} />
               <div className={styles.rowActions}>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!draft.id}
+                  title={draft.id ? "Map the obstructions with the telescope through NINA (a clear night, the sequence stopped)" : "Save the site first"}
+                  onClick={() => setScanning(true)}
+                >
+                  <ScanLine size={13} strokeWidth={1.8} /> Scan with the telescope…
+                </button>
                 <button
                   type="button"
                   className="button"
@@ -343,6 +360,24 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
                 </button>
               </div>
             </div>
+
+            {scanning && draft.id ? (
+              <LiveModal title={`Horizon scan · ${draft.name}`} onClose={() => setScanning(false)}>
+                <HorizonScan
+                  siteId={draft.id}
+                  siteName={draft.name}
+                  current={draft.horizon}
+                  learned={learned}
+                  limits={draft.scanLimits}
+                  onLimits={(scanLimits) => setDraft((d) => (d ? { ...d, scanLimits } : d))}
+                  onUse={(horizon) => {
+                    setDraft((d) => (d ? { ...d, horizon } : d));
+                    setScanning(false);
+                    setMessage(`Horizon from the scan: ${horizon.length} points. Review them, then save the site.`);
+                  }}
+                />
+              </LiveModal>
+            ) : null}
 
             <label className={styles.field}>
               <span>Notes</span>
@@ -449,7 +484,8 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
 }
 
 /** Points table plus a small polar preview (N up, E left, as seen looking up). */
-function HorizonEditor({ points, minAlt, onChange }: { points: HorizonPoint[]; minAlt: number; onChange: (p: HorizonPoint[]) => void }) {
+function HorizonEditor({ points, minAlt, learned, onChange }: { points: HorizonPoint[]; minAlt: number; learned: LearnedBin[]; onChange: (p: HorizonPoint[]) => void }) {
+  const [showAll, setShowAll] = useState(false);
   const set = (i: number, patch: Partial<HorizonPoint>) => onChange(points.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const S = 120;
   const C = S / 2;
@@ -474,16 +510,28 @@ function HorizonEditor({ points, minAlt, onChange }: { points: HorizonPoint[]; m
   });
   return (
     <div className={styles.horizon}>
-      <svg width={S} height={S} role="img" aria-label="Horizon profile preview">
+      <svg width={S} height={S} role="img" aria-label="Horizon profile preview (dotted: the learned horizon)">
         <circle cx={C} cy={C} r={R} className={styles.hRing} />
         <circle cx={C} cy={C} r={(R * 60) / 90} className={styles.hRing} />
         <circle cx={C} cy={C} r={(R * 30) / 90} className={styles.hRing} />
         <path d={`M${ring.map(([x, y]) => `${x},${y}`).join(" L")} Z`} className={styles.hSky} />
+        {learned.map((b) => {
+          if (b.horizon == null) return null;
+          const pts = [0, 0.5, 1].map((t) => xy(b.az + b.width * t, b.horizon as number));
+          return <polyline key={b.az} points={pts.map(([x, y]) => `${x},${y}`).join(" ")} className={styles.hLearned} />;
+        })}
         <text x={C} y={9} className={styles.hLabel} textAnchor="middle">N</text>
         <text x={6} y={C + 3} className={styles.hLabel}>E</text>
       </svg>
       <div>
-        {points.map((p, i) => (
+        {points.length > 12 ? (
+          <div>
+            <button type="button" className={styles.link} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Hide the points" : `Show the ${points.length} points`}
+            </button>
+          </div>
+        ) : null}
+        {(points.length <= 12 || showAll ? points : []).map((p, i) => (
           <div key={i} className={styles.hRow}>
             <label>
               az <input className={styles.inputSmall} type="number" min={0} max={359} value={p.az} onChange={(e) => set(i, { az: Number(e.target.value) })} />

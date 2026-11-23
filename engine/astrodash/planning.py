@@ -205,6 +205,22 @@ def new_site_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _scan_limits(raw: Any) -> dict[str, Any] | None:
+    """The mount's limits for a horizon scan: the lowest altitude it may point at and azimuths it must avoid."""
+    if not isinstance(raw, dict):
+        return None
+    floor = float(raw.get("floor") if raw.get("floor") is not None else 10)
+    if not 0 <= floor <= 45:
+        raise ValueError("The scan's lowest altitude must be between 0° and 45°")
+    zones = []
+    for z in raw.get("noGo") or []:
+        a, b = float(z["azFrom"]), float(z["azTo"])
+        if not (0 <= a <= 360 and 0 <= b <= 360):
+            raise ValueError("No-go azimuths must be between 0° and 360°")
+        zones.append({"azFrom": round(a, 1), "azTo": round(b, 1)})
+    return {"floor": round(floor, 1), "noGo": zones[:20]}
+
+
 def normalize_site(body: dict[str, Any]) -> dict[str, Any]:
     """Validated site record (raises ValueError with a readable message)."""
     name = str(body.get("name") or "").strip()
@@ -238,6 +254,7 @@ def normalize_site(body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Sky calibration date must be YYYY-MM-DD") from None
     return {
         "name": name[:80],
+        "scanLimits": _scan_limits(body.get("scanLimits")),
         "lat": round(lat, 6),
         "lon": round(lon, 6),
         "elevation": elev,

@@ -27,6 +27,7 @@ from . import frames as fr
 from ..planning import nearest_site
 from . import alpaca, guiding, llm, phone, polar, sky
 from .center import CenterJob
+from .horizon_scan import HorizonScanJob
 from .nina import NinaError, NinaRest, NinaUnavailable, listen, parse_sequence, state_targets
 from .phd2 import Phd2Client, Phd2Disconnected, Phd2Error
 
@@ -93,6 +94,7 @@ class Observatory:
         self._switches: dict[str, dict] = {}  # axis → an algorithm switch that follows a suggestion, until you click Done
         self.image_saves = 0  # NINA IMAGE-SAVE events seen (Center on it waits for the frame in progress)
         self.center = CenterJob(self)
+        self.horizon_scan = HorizonScanJob(self)  # its folder is set by the API (var/horizon-scans)
         self._safety_drop: dict | None = None  # NINA dropped the sky monitor: since, reconnect tries
 
     # ------------------------------------------------------------------ config
@@ -780,6 +782,7 @@ class Observatory:
             },
             "polar": self.polar.summary(),
             "center": self.center.as_dict(),
+            "horizonScan": self.horizon_scan.as_dict(),
             "meridianFlip": self.meridian_flip(),
             "sky": {**self.sky.as_dict(time.time(), self.sky_settings()), "nina": self._sky_in_nina()},
             "paramInfo": {k: {"label": v[0], "help": v[1], "basic": k in adv.BASIC_PARAMS} for k, v in adv.PARAM_INFO.items()},

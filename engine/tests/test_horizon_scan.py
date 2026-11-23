@@ -1,0 +1,313 @@
+"""Horizon scan against a fake NINA whose camera renders a synthetic sky with obstructions (horizon_sim): the
+profile found, the pointings never below the floor or in a no-go zone, the overlap, cloud and moon, the filter and
+the mount put back, cancel, and every refusal."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+
+import numpy as np
+import pytest
+
+from astrodash.observatory import horizon_geometry as hg
+from astrodash.observatory import horizon_scan as hs_mod
+from astrodash.observatory.horizon_scan import HorizonScanJob, HorizonScanRefused, estimate
+from astrodash.observatory.horizon_sim import SkyScene, default_horizon, to_png_bytes
+from astrodash.observatory.nina import NinaError
+
+NIGHT = 1768712400.0          # 2026-01-18 05:00 UTC: sun −65°, moon −70° at the site
+LAT, LON = 45.5, -73.5
+PA = 37.0
+SITE = {"id": "home", "name": "Home", "lat": LAT, "lon": LON, "horizon": []}
+# A wide field (≈ 3.4° × 2.3°) keeps the tests quick.
+CAMERA = {"Connected": True, "XSize": 3000, "YSize": 2000, "PixelSize": 7.52, "BinX": 1, "IsExposing": False}
+FOCAL = 400.0
+
+
+class FakeNina:
+    def __init__(self, scene=None, clock=lambda: NIGHT, cloud=None, solve_ok=True, pier_flip_az=None,
+                 pointing_error=(0.05, -0.08), focal=FOCAL):
+        self.focal = focal
+        self.scene = scene or SkyScene()
+        self.clock = clock
+        self.cloud = cloud or (lambda az: 0.0)
+        self.solve_ok = solve_ok
+        self.pier_flip_az = pier_flip_az   # (lo, hi): the mount is on the other side of the pier there
+        self.err = pointing_error           # where frames land off the commanded alt/az
+        self.ra, self.dec = 10.0, 40.0
+        self.calls: list = []
+        self.filter = 4
+
+    def _altaz(self):
+        alt, az = hg.radec_to_altaz(self.ra, self.dec, hg.julian_day(self.clock()), LAT, LON)
+        return float(alt), float(az)
+
+    def _pier(self, az):
+        if self.pier_flip_az and self.pier_flip_az[0] <= az % 360 <= self.pier_flip_az[1]:
+            return "pierEast"
+        return "pierWest"
+
+    async def slew(self, ra, dec):
+        self.ra, self.dec = ra, dec
+        self.calls.append(("slew", round(ra, 4), round(dec, 4)))
+
+    async def slew_stop(self):
+        self.calls.append("slew_stop")
+
+    async def mount_info(self):
+        alt, az = self._altaz()
+        return {"Connected": True, "SideOfPier": self._pier(az), "SiteLatitude": LAT, "SiteLongitude": LON,
+                "Coordinates": {"RADegrees": self.ra, "Dec": self.dec, "Epoch": "J2000"}, "Altitude": alt, "Azimuth": az}
+
+    async def profile(self):
+        return {"Name": "Sim", "IsActive": True, "TelescopeSettings": {"FocalLength": self.focal}}
+
+    async def change_filter(self, fid):
+        self.calls.append(("filter", fid))
+        self.filter = fid
+
+    async def capture(self, duration, gain=None, solve=False, scale=0.25, timeout=None):
+        self.calls.append(("capture", solve))
+        jd = hg.julian_day(self.clock() + duration / 2)
+        alt, az = self._altaz()
+        scale_deg = 7.52 / self.focal * 206.265 / 3600
+        pa = PA if self._pier(az) == "pierWest" else (PA + 180) % 360
+        fr = hg.frame_at(alt + self.err[0], az + self.err[1], jd, LAT, LON, pa, scale_deg, 3000, 2000)
+        w, h = int(3000 * scale), int(2000 * scale)
+        img = self.scene.render(fr, jd, LAT, LON, w, h, exposure=duration, cloud=self.cloud(az))
+        result = None
+        if solve:
+            if not self.solve_ok:
+                raise NinaError("/equipment/camera/capture: Plate solve failed")
+            result = {"Success": True, "Coordinates": {"RADegrees": fr.ra, "DECDegrees": fr.dec}, "PositionAngle": pa,
+                      "PixelScale": scale_deg * 3600, "Flipped": False}
+        return to_png_bytes(img), result
+
+
+class FakeObs:
+    def __init__(self, nina, running=False, parked=False, camera=None):
+        self.nina = nina
+        self.nina_status = {"connected": True}
+        self.sequence = {"available": True, "status": "running" if running else "idle"}
+        self.equipment = {"mount": {"Connected": True, "AtPark": parked, "SiteLatitude": LAT, "SiteLongitude": LON},
+                          "camera": camera or dict(CAMERA),
+                          "filterwheel": {"Connected": True, "SelectedFilter": {"Id": 4, "Name": "Ha"}}}
+        self.phd2 = None
+        self.store = None
+        self.center = type("C", (), {"busy": False})()
+
+
+@pytest.fixture(autouse=True)
+def _small_frames(monkeypatch):
+    """Smaller downloads keep the tests quick (the analysis doesn't depend on the size)."""
+    monkeypatch.setattr(hs_mod, "DOWNLOAD_PX", 600)
+
+
+def _params(**kw):
+    p = {"azFrom": 0.0, "azTo": 360.0, "overlap": 0.2, "sparseStep": None, "floor": 10.0, "ceiling": 40.0,
+         "filterId": 0, "exposure": 3.0, "gain": None, "ratio": 0.3, "cameraAngle": None}
+    p.update(kw)
+    return p
+
+
+async def _yield(_s):
+    await asyncio.sleep(0)
+
+
+def _run(job, site=SITE, **kw):
+    async def go():
+        job.start(site, _params(**kw))
+        await job.task
+        return job
+    return asyncio.run(go())
+
+
+def _job(nina, tmp_path, **obs_kw):
+    return HorizonScanJob(FakeObs(nina, **obs_kw), root=lambda: tmp_path, sleep=_yield, clock=lambda: NIGHT)
+
+
+def _profile_error(job, lo, hi):
+    errs = []
+    for b in job.scan["profile"]:
+        a = b["az"]
+        if b["alt"] is None or not (lo <= a <= hi) or b["status"] == "limit":
+            continue
+        errs.append(abs(b["alt"] - max(default_horizon(a), 0)))
+    return errs
+
+
+# ---------------------------------------------------------------------------- geometry
+
+def test_altaz_roundtrip_and_pixels():
+    jd = hg.julian_day(NIGHT)
+    ra, dec = hg.altaz_to_radec(25.0, 133.0, jd, LAT, LON)
+    alt, az = hg.radec_to_altaz(ra, dec, jd, LAT, LON)
+    assert abs(alt - 25) < 1e-9 and abs(az - 133) < 1e-9
+    fr = hg.frame_at(25, 133, jd, LAT, LON, PA, 0.001, 600, 400)
+    x, y = fr.radec_to_pixel(*fr.pixel_to_radec(np.array([0.0, 300, 599]), np.array([0.0, 150, 399])))
+    assert np.allclose(x, [0, 300, 599]) and np.allclose(y, [0, 150, 399])
+
+
+def test_up_is_the_position_angle():
+    """PA 0, not flipped: up is north and right is west."""
+    jd = hg.julian_day(NIGHT)
+    fr = hg.Frame(100.0, 20.0, 0.0, 0.01, 101, 101)
+    ra_up, dec_up = fr.pixel_to_radec(50, 0)
+    ra_r, dec_r = fr.pixel_to_radec(100, 50)
+    assert dec_up > 20.0 and abs(ra_up - 100.0) < 1e-6
+    assert ra_r < 100.0 and abs(dec_r - 20.0) < 0.01
+
+
+def test_reprojection_lands_where_the_sky_is():
+    """A frame's centre pixel is at the frame's alt/az in the panorama, also across 0/360°."""
+    jd = hg.julian_day(NIGHT)
+    for az in (120.0, 359.6):
+        fr = hg.frame_at(30, az, jd, LAT, LON, PA, 0.004, 300, 200)
+        img = np.zeros((200, 300), np.uint8)
+        img[95:105, 145:155] = 255
+        arr, az0, top = hg.reproject(img, fr, jd, LAT, LON, ppd=200)
+        ys, xs = np.nonzero(arr[:, :, 0] > 128)
+        c_az = az0 + (xs.mean() + 0.5) / 200
+        c_alt = top - (ys.mean() + 0.5) / 200
+        assert abs(hg.wrap180(c_az - az)) < 2 / 200 and abs(c_alt - 30) < 2 / 200
+
+
+def test_light_dome_is_not_an_obstruction():
+    jd = hg.julian_day(NIGHT)
+    scene = SkyScene()
+    scale = 0.0045
+    ref_fr = hg.frame_at(40, 270, jd, LAT, LON, PA, scale, 750, 500)
+    ref = hg.detect_stars(scene.render(ref_fr, jd, LAT, LON, 750, 500))
+    prof = hg.BinProfile(265, 275, 0.5, 10, 40, 0.5)
+    fr = hg.frame_at(14, 270, jd, LAT, LON, PA, scale, 750, 500)
+    det = hg.detect_stars(scene.render(fr, jd, LAT, LON, 750, 500))
+    hg.analyse(prof, fr, det, jd, LAT, LON, hg.density(ref, ref_fr), 40)
+    seen = [b for b in prof.bins if b.seen]
+    assert seen and all(b.edge is None or b.edge < 13.5 for b in seen)
+
+
+# ---------------------------------------------------------------------------- the scan
+
+def test_partial_scan_finds_the_trees(tmp_path):
+    nina = FakeNina()
+    job = _run(_job(nina, tmp_path), azFrom=90.0, azTo=170.0)
+    assert job.state["phase"] == "done", job.state
+    errs = _profile_error(job, 95, 165)
+    assert errs and np.median(errs) < 0.6 and np.percentile(errs, 90) < 1.5, sorted(errs)[-10:]
+    # Only that range was scanned.
+    azs = [f["az"] for f in job.scan["frames"]]
+    assert min(azs) >= 89 and max(azs) <= 171
+    # The plate solve gave the orientation and corrected the pointing.
+    assert job.scan["orientation"]["pa"] == pytest.approx(PA, abs=0.01)
+    # Tiles and thumbnails were written.
+    assert (tmp_path / job.scan["id"] / "tile-0.png").is_file()
+    assert (tmp_path / job.scan["id"] / "frame-0.jpg").is_file()
+    # The mount went back where it was, the filter too.
+    assert nina.calls[-1] == ("slew", 10.0, 40.0)
+    assert ("filter", 4) in nina.calls
+
+
+def test_narrow_field_turned_frames(tmp_path):
+    """An 800 mm field turned 37°: the frames' corners must not make false edges (every bin within 1°)."""
+    job = _run(_job(FakeNina(focal=800.0), tmp_path), azFrom=100.5, azTo=112.0)
+    assert job.state["phase"] == "done", job.state
+    errs = _profile_error(job, 101, 111.5)
+    assert len(errs) > 30 and max(errs) < 1.0, sorted(errs)[-5:]
+    assert all(b["status"] != "pending" for b in job.scan["profile"])
+
+
+def test_never_below_the_floor_nor_in_a_no_go_zone(tmp_path):
+    nina = FakeNina()
+    site = {**SITE, "scanLimits": {"floor": 12, "noGo": [{"azFrom": 120, "azTo": 135}]}}
+    job = _run(_job(nina, tmp_path), site=site, azFrom=100.0, azTo=150.0, floor=8.0)
+    assert job.state["phase"] == "done", job.state
+    assert all(alt >= 12 - 1e-6 for alt, _ in job.slews)
+    assert not any(120 <= az <= 135 for _, az in job.slews)
+    assert any(b["status"] == "nogo" for b in job.scan["profile"])
+
+
+def test_columns_overlap_without_gaps(tmp_path):
+    job = _run(_job(FakeNina(), tmp_path), azFrom=20.0, azTo=60.0, overlap=0.2)
+    prof = job.scan["profile"]
+    assert all(b["status"] != "pending" for b in prof), [b for b in prof if b["status"] == "pending"][:3]
+    est = estimate({**_params(azFrom=20.0, azTo=60.0)}, job.scan["optics"]["fov"])
+    assert len(job.scan["frames"]) <= est["frames"] * 1.6
+
+
+def test_cloud_is_skipped_not_called_an_obstruction(tmp_path):
+    nina = FakeNina(cloud=lambda az: 0.97 if 40 <= az % 360 <= 70 else 0.0)
+    job = _run(_job(nina, tmp_path), azFrom=0.0, azTo=100.0)
+    assert job.state["phase"] == "done"
+    cloudy = [b for b in job.scan["profile"] if 45 <= b["az"] <= 65]
+    assert cloudy and all(b["status"] == "cloud" for b in cloudy)
+    assert any("cloud" in n for n in job.state["notes"])
+
+
+def test_pier_flip_turns_the_frames(tmp_path):
+    nina = FakeNina(pier_flip_az=(130, 360))
+    job = _run(_job(nina, tmp_path), azFrom=95.0, azTo=165.0)
+    errs = _profile_error(job, 100, 160)
+    assert errs and np.median(errs) < 0.8
+
+
+def test_cancel_returns_the_mount(tmp_path):
+    nina = FakeNina()
+    job = _job(nina, tmp_path)
+
+    async def go():
+        job.start(SITE, _params())
+        while len(job.scan["frames"]) < 3:
+            await asyncio.sleep(0.01)
+        job.cancel()
+        await job.task
+
+    asyncio.run(go())
+    assert job.state["phase"] == "cancelled"
+    assert "slew_stop" in nina.calls and nina.calls[-1] == ("slew", 10.0, 40.0)
+
+
+def test_unsolvable_reference_fails_cleanly(tmp_path):
+    nina = FakeNina(solve_ok=False)
+    job = _run(_job(nina, tmp_path), azFrom=0.0, azTo=40.0)
+    assert job.state["phase"] == "failed" and "camera angle" in job.state["error"]
+    assert nina.calls[-1] == ("slew", 10.0, 40.0)
+    # With the camera angle given, no solve is needed.
+    nina2 = FakeNina(solve_ok=False, pointing_error=(0.0, 0.0))
+    job2 = _run(_job(nina2, tmp_path), azFrom=100.0, azTo=130.0, cameraAngle=PA)
+    assert job2.state["phase"] == "done"
+
+
+@pytest.mark.parametrize("obs_kw,site,clock,msg", [
+    ({"running": True}, SITE, NIGHT, "sequence is running"),
+    ({"parked": True}, SITE, NIGHT, "parked"),
+    ({}, {**SITE, "lat": 47.0}, NIGHT, "km from"),
+    ({}, SITE, NIGHT + 12 * 3600, "sun"),
+])
+def test_refusals(tmp_path, obs_kw, site, clock, msg):
+    job = HorizonScanJob(FakeObs(FakeNina(), **obs_kw), root=lambda: tmp_path, clock=lambda: clock)
+    with pytest.raises(HorizonScanRefused, match=msg):
+        job.start(site, _params())
+    assert job.state is None
+
+
+def test_refused_while_centering(tmp_path):
+    obs = FakeObs(FakeNina())
+    obs.center.busy = True
+    with pytest.raises(HorizonScanRefused, match="Center on it"):
+        HorizonScanJob(obs, root=lambda: tmp_path, clock=lambda: NIGHT).start(SITE, _params())
+
+
+def test_moon_azimuths_are_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(HorizonScanJob, "_near_moon", lambda self, az, alt: 60 <= az % 360 <= 80)
+    job = _run(_job(FakeNina(), tmp_path), azFrom=40.0, azTo=100.0)
+    moon = [b for b in job.scan["profile"] if 65 <= b["az"] <= 75]
+    assert moon and all(b["status"] == "moon" for b in moon)
+
+
+def test_optics_from_nina_or_the_rig():
+    o = hs_mod.optics(CAMERA, {"TelescopeSettings": {"FocalLength": 400}}, None)
+    assert o["fov"][0] == pytest.approx(3000 * 7.52 / 400 * 206.265 / 3600, rel=1e-3) and o["source"] == "NINA"
+    o2 = hs_mod.optics({}, None, {"widthPx": 6248, "heightPx": 4176, "pixelSizeUm": 3.76, "focalLength": 250})
+    assert o2["source"] == "your frames' headers" and math.isclose(o2["scale"], 3.76 / 250 * 206.265 / 3600)
+    assert hs_mod.optics({}, None, None) is None

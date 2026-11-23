@@ -36,6 +36,9 @@ EXPOSURE_S = 40.0
 GAIN = 1.35  # RA response to a pulse: > 1 means the calibration under-estimates the guide rate
 X_RATE, Y_RATE = 3.912, 3.705  # calibrated guide rates, px/s
 PA_ALT, PA_AZ, LATITUDE = 8.0, -15.0, 45.5  # polar axis error (′, + = too high / east of the pole) and site
+LONGITUDE = -73.5
+CAM_W, CAM_H, CAM_PIX, FOCAL = 6248, 4176, 3.76, 800.0  # the simulated camera and scope (horizon scan)
+CAM_PA = 37.0                                         # its position angle on the west side of the pier
 RA_H, DEC_DEG, LST0_H = 0.7122, 41.27, 23.3006  # M 31, and the sidereal time when the simulator starts
 FILTERS = ("L", "R", "G", "B", "Ha", "OIII", "SII")
 # Each algorithm's parameters as PHD2 names them, with the defaults a switch in the Brain starts from.
@@ -77,7 +80,9 @@ class Sim:
         self.cloud_until = 0.0  # /fake-nina/v2/api/sim/cloud: the guide star is lost until then
         self.haze_until, self.haze = 0.0, 1.0  # /fake-nina/v2/api/sim/haze: the guide star dimmed to `haze` until then
         self.safe: Optional[Callable[[], bool]] = None  # the dashboard's sky monitor, as NINA's safety monitor
-        self.config_changed = False  # /fake-nina/v2/api/sim/algorithm: PHD2 sends ConfigurationChange on its next frame
+        self.config_changed = False
+        self.last_capture: tuple[bytes, dict | None] | None = None
+        self.scene = None  # horizon_sim.SkyScene, made on the first capture  # /fake-nina/v2/api/sim/algorithm: PHD2 sends ConfigurationChange on its next frame
 
     def switch_algorithm(self, axis: str, name: str) -> None:
         """As picking it in PHD2's Brain does: the new algorithm starts from its default parameters."""
@@ -422,6 +427,66 @@ def nina_router(sim: Sim) -> APIRouter:
             return {"Response": "Slew failed", "Error": "", "StatusCode": 200, "Success": False, "Type": "API"}
         return ok("Slew finished" if waitForResult else "Started Slew")
 
+    def mount_altaz() -> tuple[float, float, str]:
+        from . import horizon_geometry as hg
+
+        jd = hg.julian_day(time.time())
+        alt, az = hg.radec_to_altaz(sim.mount_ra, sim.mount_dec, jd, LATITUDE, LONGITUDE)
+        ra_d, _ = hg.j2000_to_date(sim.mount_ra, sim.mount_dec, jd)
+        ha = hg.wrap180(hg.lst_deg(jd, LONGITUDE) - float(ra_d))
+        return float(alt), float(az), ("pierEast" if ha > 0 else "pierWest")
+
+    @router.get("/api/equipment/camera/capture")
+    async def camera_capture(duration: float = 3.0, gain: Optional[int] = None, solve: bool = False,
+                             getResult: bool = False, stream: bool = False, omitImage: bool = False,  # noqa: N803
+                             waitForResult: bool = False, resize: bool = False, scale: float = 1.0):  # noqa: N803
+        """A snapshot of the synthetic sky (horizon_sim) where the mount points; NINA's answers, simplified."""
+        from . import horizon_geometry as hg
+        from .horizon_sim import SkyScene, to_png_bytes
+
+        if getResult:
+            if sim.last_capture is None:
+                return {"Response": "", "Error": "No image available", "StatusCode": 400, "Success": False, "Type": "API"}
+            png, result = sim.last_capture
+            if stream:
+                return Response(png, media_type="image/png")
+            return ok({"Image": "", "PlateSolveResult": result})
+        if sim.scene is None:
+            sim.scene = SkyScene()
+        await asyncio.sleep(min(duration, 2.0))
+        alt, az, pier = mount_altaz()
+        jd = hg.julian_day(time.time())
+        pa = CAM_PA if pier == "pierWest" else (CAM_PA + 180) % 360
+        deg = CAM_PIX / FOCAL * 206.265 / 3600
+        fr = hg.frame_at(alt + 0.03, az - 0.05, jd, LATITUDE, LONGITUDE, pa, deg, CAM_W, CAM_H)  # a little pointing error
+        s = scale if resize else 0.1
+        w, h = max(64, int(CAM_W * s)), max(48, int(CAM_H * s))
+        img = await asyncio.to_thread(sim.scene.render, fr, jd, LATITUDE, LONGITUDE, w, h, duration)
+        png = await asyncio.to_thread(to_png_bytes, img)
+        result = None
+        if solve:
+            await asyncio.sleep(1.0)
+            result = {"Success": True, "Coordinates": {"RADegrees": fr.ra, "DECDegrees": fr.dec, "Epoch": "J2000"},
+                      "PositionAngle": pa, "PixelScale": deg * 3600, "Flipped": False, "Radius": 1.0}
+        sim.last_capture = (png, result)
+        log.info("[sim] capture %.1f s at alt %.1f az %.1f (solve=%s)", duration, alt, az, solve)
+        if stream:
+            return Response(png, media_type="image/png")
+        return ok({"Image": "", "PlateSolveResult": result} if waitForResult else "Capture started")
+
+    @router.get("/api/equipment/filterwheel/change-filter")
+    async def change_filter(filterId: int):  # noqa: N803
+        if not 0 <= filterId < len(FILTERS):
+            return {"Response": "", "Error": "Filter not available", "StatusCode": 409, "Success": False, "Type": "API"}
+        await asyncio.sleep(0.5)
+        sim.filter = FILTERS[filterId]
+        return ok("Filter changed")
+
+    @router.get("/api/profile/show")
+    async def profile_show(active: bool = False):
+        return ok({"Name": "Simulator", "IsActive": True, "TelescopeSettings": {"FocalLength": int(FOCAL)},
+                   "CameraSettings": {"PixelSize": CAM_PIX}})
+
     @router.get("/api/equipment/mount/slew/stop")
     async def mount_slew_stop():
         return ok("Stopped slew")
@@ -442,12 +507,15 @@ def nina_router(sim: Sim) -> APIRouter:
             base.update(Name="Sim ASI2600MM", Temperature=-9.8 + random.gauss(0, 0.1), TemperatureSetPoint=-10.0, CoolerOn=True,
                         CoolerPower=41.0 + random.gauss(0, 1), IsExposing=sim.sequence_running,
                         CameraState="Exposing" if sim.sequence_running else "Idle", ExposureEndTime=end.isoformat(),
-                        Gain=100, Offset=50, BinX=1, BinY=1, ReadoutModes=["Normal"], ReadoutMode=0, LastDownloadTime=1.8, DewHeaterOn=True)
+                        Gain=100, Offset=50, BinX=1, BinY=1, ReadoutModes=["Normal"], ReadoutMode=0, LastDownloadTime=1.8, DewHeaterOn=True,
+                        XSize=CAM_W, YSize=CAM_H, PixelSize=CAM_PIX)
         elif device == "mount":
-            base.update(Name="Sim EQ6-R", Altitude=58.2, Azimuth=141.9, SideOfPier="pierWest", TimeToMeridianFlip=1.42,
+            alt, az, pier = mount_altaz()
+            base.update(Name="Sim EQ6-R", Altitude=round(alt, 3), Azimuth=round(az, 3), SideOfPier=pier, TimeToMeridianFlip=1.42,
                         TrackingEnabled=True, AtPark=False, Slewing=False, RightAscensionString="00:42:44", DeclinationString="+41° 16' 09\"",
                         SiderealTimeString="23:18:02", TrackingRate={"TrackingMode": "Sidereal"},
-                        SiderealTime=sim.lst(), RightAscension=RA_H, Declination=DEC_DEG, SiteLatitude=LATITUDE)
+                        SiderealTime=sim.lst(), RightAscension=sim.mount_ra / 15, Declination=sim.mount_dec, SiteLatitude=LATITUDE,
+                        SiteLongitude=LONGITUDE, Coordinates={"RADegrees": sim.mount_ra, "Dec": sim.mount_dec, "Epoch": "J2000"})
         elif device == "focuser":
             base.update(Name="Sim EAF", Position=sim.focus, Temperature=6.4, IsMoving=False, StepSize=4.5, TempComp=False)
         elif device == "filterwheel":

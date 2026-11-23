@@ -283,6 +283,13 @@
   stroke: var(--color-divider);
 }
 
+.hLearned {
+  fill: none;
+  stroke: var(--status-good);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 2;
+}
+
 .hSky {
   fill: color-mix(in srgb, var(--color-accent) 16%, transparent);
   stroke: var(--color-accent);

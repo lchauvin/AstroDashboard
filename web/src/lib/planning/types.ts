@@ -17,6 +17,8 @@ export type Site = {
   notes: string;
   /** YYYY-MM-DD: frames before it don't calibrate this site's sky (the scope moved, the lighting changed). */
   calibrateSince?: string | null;
+  /** The mount's limits for a horizon scan: lowest altitude it may point at, azimuths it must avoid. */
+  scanLimits?: { floor: number; noGo: { azFrom: number; azTo: number }[] } | null;
   nights?: number;
   lastNight?: string | null;
 };

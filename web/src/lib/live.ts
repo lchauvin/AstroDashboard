@@ -377,6 +377,18 @@ export const clock = (t: number | string | null | undefined) =>
 export async function enginePost<T = unknown>(path: string, body?: unknown, method = "POST"): Promise<T> {
   const res = await fetch(`/engine${path}`, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : `Engine error ${res.status}`);
+  if (!res.ok) throw new Error(engineDetail(data, res.status));
   return data as T;
+}
+
+/** The engine's error message: its `detail`, or FastAPI's validation errors ("params.azTo: …"). */
+export function engineDetail(data: unknown, status: number): string {
+  const d = (data as { detail?: unknown } | null)?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d) && d.length) {
+    return d
+      .map((e: { loc?: unknown[]; msg?: string }) => `${(e.loc ?? []).filter((x) => x !== "body").join(".")}: ${e.msg ?? "invalid"}`)
+      .join("; ");
+  }
+  return `Engine error ${status}`;
 }

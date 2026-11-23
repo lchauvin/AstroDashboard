@@ -105,6 +105,9 @@ class CenterJob:
             raise CenterRefused(f"Unknown action {mode!r}.")
         if self.busy:
             raise CenterRefused("A Center on it is already under way.")
+        scan = getattr(self.obs, "horizon_scan", None)
+        if scan is not None and scan.busy:
+            raise CenterRefused("A horizon scan is under way (Settings › Sites): wait for it or cancel it.")
         if not self.obs.nina or not self.obs.nina_status.get("connected"):
             raise CenterRefused("NINA is not reachable.")
         running = self.obs.sequence.get("status") == "running"

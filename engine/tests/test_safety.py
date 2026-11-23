@@ -36,6 +36,9 @@ WRITE_ALLOWED = {
     ("api_target_images.py", "tmp.write_bytes(data)"),
     ("api_target_images.py", "tmp.replace(out)"),
     ("api_target_images.py", "target_img.unlink(missing_ok=True)"),
+    # var/horizon-scans only: a scan's tiles and frames (horizon_scan.delete_files checks the id and file names)
+    ("horizon_scan.py", "scan_file.unlink(missing_ok=True)"),
+    ("horizon_scan.py", "scan_dir.rmdir()"),
     # the null device only: stdout/stderr for the sky monitor under pythonw, which has none
     ("skymonitor.py", 'open(os.devnull, "w", encoding="utf-8")'),
 }
