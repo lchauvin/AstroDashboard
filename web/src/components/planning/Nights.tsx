@@ -8,6 +8,7 @@ import type { RatedNight } from "@/server/planning";
 import { MoonGlyph, localTime } from "./bits";
 import styles from "./overview.module.css";
 import { targetHref } from "@/lib/planning/planDoc";
+import { scheduleTileText } from "./Schedule";
 
 export const nightHref = (date: string, siteId: string) => `/planning/night/${date}?site=${siteId}`;
 
@@ -52,6 +53,7 @@ export function DewWarning({ q, long = false }: { q: NightQuality; long?: boolea
 export function NightTile({ n, siteId }: { n: RatedNight; siteId: string }) {
   const { night, quality } = n;
   const best = night.best;
+  const sched = quality.level !== "poor" ? scheduleTileText(night.schedule) : null;
   return (
     <Tip
       block
@@ -59,7 +61,15 @@ export function NightTile({ n, siteId }: { n: RatedNight; siteId: string }) {
         <>
           <strong>{dayLabel(night.date, { weekday: "long", month: "long", day: "numeric" })}</strong>
           <NightDetails q={quality} />
-          {best && quality.level !== "poor" ? (
+          {sched && night.schedule ? (
+            <div>
+              {night.schedule.blocks.map((b) => (
+                <div key={`${b.key}-${b.start}`}>
+                  {localTime(b.start)}–{localTime(b.end)} {b.title} ({b.letters.join(", ")})
+                </div>
+              ))}
+            </div>
+          ) : best && quality.level !== "poor" ? (
             <div>
               Best target: {best.title} in {FILTER_NAMES[best.letter]}
             </div>
@@ -74,6 +84,7 @@ export function NightTile({ n, siteId }: { n: RatedNight; siteId: string }) {
         </span>
         <QualityBadge q={quality} />
         <span className={styles.tileMeta}>{quality.summary}</span>
+        {sched ? <span className={styles.tileMeta}>{sched}</span> : null}
         {quality.dewFrom != null && quality.level !== "poor" ? (
           <span className={styles.dew}>
             <Droplets size={12} aria-hidden />

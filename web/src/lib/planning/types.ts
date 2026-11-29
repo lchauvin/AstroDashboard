@@ -104,6 +104,8 @@ export type DashSettings = {
   skyMonitor?: SkyMonitorSettings;
   /** Planning: push tonight's verdict to a phone through ntfy (see server/notify.ts). */
   notify?: NotifySettings;
+  /** Planning: how the night schedule cuts a night into targets (lib/planning/schedule.ts). */
+  schedule?: ScheduleSettings;
   /** Live · Ingest: the folder NINA's frames land in (the SMB share's local path); "" = <data root>\.Download. */
   ingest?: IngestSettings;
   /** Library: more folders holding target folders (finished targets moved to another disk); read only. */
@@ -120,6 +122,17 @@ export type NotifySettings = {
   planReminders: boolean;
   /** Warn this many weeks before an active plan's target sinks below its limit. */
   closingWeeks: number;
+};
+
+export type ScheduleSettings = {
+  /** Shortest block on one target, hours (a last block ending at dawn may be shorter, 30 min at least). */
+  minBlockHours: number;
+  /** One more filter in a night (one more flat set) must bring at least this many hours' worth. */
+  flatCost: number;
+  /** Each change of target costs this many hours' worth. */
+  switchCost: number;
+  /** Fill gaps none of your targets or plans can use with new ideas (Telescopius lists first). */
+  ideasForGaps: boolean;
 };
 
 export type IngestSettings = { downloadDir: string };

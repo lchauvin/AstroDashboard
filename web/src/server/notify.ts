@@ -76,7 +76,11 @@ export function nightMessage({ night, quality: q, forecast: f }: RatedNight, sit
   if (sky.length) lines.push(`✨ ${sky.join(" · ")}`);
   if (f?.smoke != null && f.smoke > 0) lines.push("🔥 Wildfire smoke in the forecast");
   if (q.dewFrom != null) lines.push(`💧 Dew risk from ${clock(q.dewFrom)}`);
-  if (night.best) lines.push(`🎯 Best target: ${night.best.title} · ${FILTER_NAMES[night.best.letter] ?? night.best.letter} · ${h(night.best.hours)}`);
+  const sched = night.schedule;
+  if (sched?.blocks.length) {
+    for (const b of sched.blocks) lines.push(`🎯 ${clock(b.start)}–${clock(b.end)} ${b.title}${b.kind === "idea" ? " (new)" : ""} · ${b.letters.map((l) => FILTER_NAMES[l] ?? l).join(" → ")}`);
+    lines.push(`🧪 Flats: ${sched.flats.map((l) => FILTER_NAMES[l] ?? l).join(", ")} · imaging ${h(sched.coveredHours)} of ${h(sched.darkHours)}`);
+  } else if (night.best) lines.push(`🎯 Best target: ${night.best.title} · ${FILTER_NAMES[night.best.letter] ?? night.best.letter} · ${h(night.best.hours)}`);
   return {
     title: `Tonight: ${q.label}${q.weatherKnown ? ` · ${h(q.hours)} clear` : ""}`,
     message: lines.join("\n"),

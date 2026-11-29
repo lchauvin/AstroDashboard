@@ -28,6 +28,7 @@ import { goalStatus, type GoalStatus, type MatchInput } from "./goals";
 import type { NightForecast } from "./forecast";
 import { nightSky, ruleFilter, type RuleChoice } from "./skyrule";
 import { nightPriority, type NightPriority } from "./priority";
+import { SCHEDULE_DEFAULTS, scheduleNight, summarizeSchedule, type NightSchedule, type ScheduleCandidate, type ScheduleOptions, type ScheduleSummary } from "./schedule";
 import type { MatchRevision, PlanTarget, Site } from "./types";
 
 export { goalStatus, type GoalStatus };
@@ -90,6 +91,8 @@ export type CalendarNight = {
   moonPhase: number;
   moonFreeHours: number;
   best: { key: string; title: string; letter: FilterLetter; hours: number; efficiency: number } | null;
+  /** The night cut into targets (schedule.ts), for the first `scheduleDays` nights. */
+  schedule?: ScheduleSummary;
 };
 
 export type PlanResult = {
@@ -104,6 +107,8 @@ export type PlanResult = {
   calendar: CalendarNight[];
   /** One filter order for the night, every filter you own (priority.ts). */
   priority: NightPriority;
+  /** The first night cut into targets (schedule.ts), with `main` / `exclude` applied. */
+  schedule: NightSchedule;
   computeMs: number;
 };
 
@@ -162,6 +167,10 @@ export type PlanInput = {
   listed?: Set<string>;
   /** Astrospheric's forecast cut to a night; nights it covers use your sky rules for the filter. */
   forecastFor?: (dusk: number | null, dawn: number | null) => NightForecast | null;
+  /** How nights are cut into targets; `main` and `exclude` apply to the first night only. */
+  schedule?: Partial<ScheduleOptions>;
+  /** Calendar nights that get a schedule summary (default 8: tonight and the week). */
+  scheduleDays?: number;
 };
 
 /** What a Match goal of `target` in `letter` needs: both targets' measurements (see goals.ts). */
@@ -325,6 +334,23 @@ export function plan(input: PlanInput): PlanResult {
     ]),
   ].sort((a, b) => b.score - a.score || b.hours90 - a.hours90);
 
+  // Night schedules: your targets and active plans first, new ideas for the gaps.
+  const schedOpts: ScheduleOptions = { ...SCHEDULE_DEFAULTS, ...input.schedule };
+  const tier1 = yours.filter((p) => (STAGE_WEIGHT[p.target?.stage ?? "acquiring"] ?? 1) > 0).map((p) => scheduleCandidate(p, schedOpts.main));
+  const tier2 = ideaPlans.map((p) => scheduleCandidate(p, schedOpts.main));
+  const scheduleDays = Math.min(nights.length, input.scheduleDays ?? 8);
+  const schedules = nights.slice(0, Math.max(1, scheduleDays)).map((g, i) =>
+    scheduleNight({
+      grid: g,
+      site,
+      skies,
+      sky: skyOf(g),
+      targets: tier1,
+      ideas: tier2,
+      options: i === 0 ? schedOpts : { ...schedOpts, main: null, exclude: [] },
+    }),
+  );
+
   // Calendar: per night, the best of your targets and its filter.
   const calendar: CalendarNight[] = nights.map((g, i) => {
     let best: CalendarNight["best"] = null;
@@ -354,7 +380,8 @@ export function plan(input: PlanInput): PlanResult {
         }
       }
     }
-    return { date: g.date, dusk: g.dusk, dawn: g.dawn, darkHours: g.darkHours, moonIllum: g.moonIllum, moonPhase: g.moonPhase, moonFreeHours: g.moonFreeHours, best };
+    const schedule = i < scheduleDays ? summarizeSchedule(schedules[i]) : undefined;
+    return { date: g.date, dusk: g.dusk, dawn: g.dawn, darkHours: g.darkHours, moonIllum: g.moonIllum, moonPhase: g.moonPhase, moonFreeHours: g.moonFreeHours, best, schedule };
   });
 
   return {
@@ -368,7 +395,44 @@ export function plan(input: PlanInput): PlanResult {
     ideas: shownIdeas,
     calendar,
     priority,
+    schedule: schedules[0],
     computeMs: Date.now() - t0,
+  };
+}
+
+/**
+ * A ranked target as the scheduler sees it: the filters it still needs, with their remaining goal hours.
+ * The locked main target keeps every relevant filter even with its goals met.
+ */
+function scheduleCandidate(p: TargetPlan, main: string | null | undefined): ScheduleCandidate {
+  const need: ScheduleCandidate["need"] = {};
+  const remaining: ScheduleCandidate["remaining"] = {};
+  for (const l of p.relevant) {
+    const g = p.goals.find((x) => x.letter === l);
+    need[l] = p.kind === "idea" ? 1 : (g?.need ?? 0);
+    remaining[l] = p.goalsSet ? (g?.remainingHours ?? null) : null;
+  }
+  let letters = p.relevant.filter((l) => (need[l] ?? 0) > 0.05);
+  if (p.key === main && !letters.length) {
+    letters = [...p.relevant];
+    for (const l of letters) {
+      need[l] = 0.5;
+      remaining[l] = null;
+    }
+  }
+  return {
+    key: p.key,
+    title: p.title,
+    subtitle: p.subtitle,
+    kind: p.kind === "idea" ? "idea" : p.key.startsWith("plan:") ? "plan" : "library",
+    ra: p.ra,
+    dec: p.dec,
+    letters,
+    need,
+    remaining,
+    sensitivity: p.moonSensitivity,
+    weight: p.kind === "library" ? (STAGE_WEIGHT[p.target?.stage ?? "acquiring"] ?? 1) : 0.8 * p.fit,
+    listed: p.listed,
   };
 }
 

@@ -4,7 +4,8 @@ import { EngineNotice } from "@/components/EngineNotice";
 import { LibrarySettings, type LibraryRoot } from "@/components/settings/LibrarySettings";
 import { LiveIngestSettings, type LiveConn } from "@/components/settings/LiveIngestSettings";
 import { NotifySettings } from "@/components/settings/NotifySettings";
-import { GoalCapForm, RigForm } from "@/components/settings/RigForm";
+import { GoalCapForm, RigForm, ScheduleForm } from "@/components/settings/RigForm";
+import { SCHEDULE_DEFAULTS } from "@/lib/planning/schedule";
 import { SitesManager, type LearnedBin, type SiteSky } from "@/components/settings/SitesManager";
 import type { Suggestion } from "@/components/settings/SitesMap";
 import styles from "@/components/settings/settings.module.css";
@@ -20,7 +21,7 @@ export const metadata = { title: "Settings" };
 const TABS = [
   { id: "sites", label: "Sites" },
   { id: "rig", label: "Rig" },
-  { id: "goals", label: "Goals" },
+  { id: "goals", label: "Goals · Schedule" },
   { id: "library", label: "Library" },
   { id: "live", label: "Live · Ingest" },
   { id: "notify", label: "Notifications" },
@@ -85,6 +86,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             hours it implies exceed this cap, or the usable hours left in the next 90 nights.
           </p>
           <GoalCapForm cap={data.data.context.settings.goalCapHours} />
+          <h2 className="section-title" style={{ marginTop: 36 }}>Night schedule</h2>
+          <p className={styles.hint} style={{ margin: "8px 0 16px" }}>
+            Each night is cut into long blocks, one target each: your targets and active plans first, switching when one goes
+            behind the horizon or sinks. Covering the night comes first; then targets that share filters are preferred, so the
+            night needs fewer flat sets. The night page can lock a main target or skip one for that night.
+          </p>
+          <ScheduleForm saved={{ ...SCHEDULE_DEFAULTS, ...data.data.context.settings.schedule }} />
         </div>
       ) : tab === "library" ? (
         <LibrarySettings archiveDirs={data.data.context.settings.library?.archiveDirs ?? []} roots={roots?.ok ? roots.data.roots : null} />

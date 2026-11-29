@@ -16,6 +16,7 @@ import type { ListTarget, TargetList } from "@/lib/telescopius";
 import type { GoalRow, MatchCandidate } from "@/components/planning/GoalsEditor";
 import { FILTER_NAMES, type FilterLetter } from "@/lib/planning/rig";
 import type { TargetPlanDoc } from "@/lib/planning/planDoc";
+import type { ScheduleOptions } from "@/lib/planning/schedule";
 
 /**
  * Everything Planning needs from the engine, assembled on the server:
@@ -142,7 +143,16 @@ const forecastCutter = (f: Forecast | null | undefined) => (f ? (dusk: number | 
 
 export function planFor(
   data: PlanningData,
-  opts: { siteId?: string | null; date: string; includeFinished?: boolean; seasonDays?: number; calendarDays?: number; forecast?: Forecast | null },
+  opts: {
+    siteId?: string | null;
+    date: string;
+    includeFinished?: boolean;
+    seasonDays?: number;
+    calendarDays?: number;
+    forecast?: Forecast | null;
+    /** Overrides of your saved schedule settings; `main` / `exclude` apply to the first night. */
+    schedule?: Partial<ScheduleOptions>;
+  },
 ): PlanResult | null {
   const site = siteFor(data, opts.siteId);
   if (!site) return null;
@@ -161,6 +171,7 @@ export function planFor(
     seasonDays: opts.seasonDays,
     calendarDays: opts.calendarDays,
     forecastFor: forecastCutter(opts.forecast),
+    schedule: { ...data.context.settings.schedule, ...opts.schedule },
   });
 }
 
@@ -250,11 +261,18 @@ export async function loadForecast(siteId: string): Promise<ForecastPayload | nu
 export type RatedNight = { night: CalendarNight; quality: NightQuality; forecast: NightForecast | null };
 
 /** Plan from `date` for `days` nights at a site, each night rated with the forecast (see quality.ts). */
-export async function ratedNights(data: PlanningData, siteId: string | null | undefined, date: string, days: number, includeFinished = false) {
+export async function ratedNights(
+  data: PlanningData,
+  siteId: string | null | undefined,
+  date: string,
+  days: number,
+  includeFinished = false,
+  schedule?: Partial<ScheduleOptions>,
+) {
   const site = siteFor(data, siteId);
   if (!site) return null;
   const payload = await loadForecast(site.id);
-  const result = planFor(data, { siteId: site.id, date, calendarDays: days, includeFinished, forecast: payload?.forecast });
+  const result = planFor(data, { siteId: site.id, date, calendarDays: days, includeFinished, forecast: payload?.forecast, schedule });
   if (!result) return null;
   const nights: RatedNight[] = result.calendar.map((night) => {
     const forecast = nightForecast(payload?.forecast ?? null, night.dusk, night.dawn);

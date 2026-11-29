@@ -112,6 +112,14 @@ def test_sites_goals_settings_api(data_root, tmp_path):
         assert client.put("/api/settings", json={"notify": {"ntfyTopic": "a/b"}}).status_code == 422
         assert client.put("/api/settings", json={"notify": {"dashboardUrl": "ftp://x"}}).status_code == 422
         assert client.put("/api/settings", json={"notify": {"bogus": 1}}).status_code == 422
+        sched = client.get("/api/settings").json()["settings"]["schedule"]
+        assert sched == {"minBlockHours": 2, "flatCost": 1, "switchCost": 0.25, "ideasForGaps": True}
+        sched = client.put("/api/settings", json={"schedule": {"minBlockHours": 1.5}}).json()["settings"]["schedule"]
+        assert sched["minBlockHours"] == 1.5 and sched["flatCost"] == 1 and sched["ideasForGaps"] is True
+        assert client.put("/api/settings", json={"schedule": {"minBlockHours": 0.1}}).status_code == 422
+        assert client.put("/api/settings", json={"schedule": {"flatCost": True}}).status_code == 422
+        assert client.put("/api/settings", json={"schedule": {"ideasForGaps": 1}}).status_code == 422
+        assert client.put("/api/settings", json={"schedule": {"bogus": 1}}).status_code == 422
         assert client.get("/api/notify/state").json()["state"] is None
         client.put("/api/notify/state", json={"date": "2026-10-18", "sent": True, "level": "excellent"})
         assert client.get("/api/notify/state").json()["state"]["sent"] is True

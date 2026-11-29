@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EngineNotice } from "@/components/EngineNotice";
 import { BestPick, DewWarning, NightDetails, NightTile, QualityBadge, dayLabel, nightHref } from "@/components/planning/Nights";
 import { PlanControls } from "@/components/planning/PlanControls";
+import { ScheduleLine } from "@/components/planning/Schedule";
 import { PlanningNav } from "@/components/planning/plans/PlanningNav";
 import plansStyles from "@/components/planning/plans/plans.module.css";
 import { StatusBadge } from "@/components/planning/plans/StatusBadge";
@@ -85,8 +86,15 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
             {tonight.quality.agreement != null ? ` · models agree ${Math.round(tonight.quality.agreement * 100)} %` : ""}
           </div>
           <DewWarning q={tonight.quality} long />
+          {tonightWorthIt && tonight.night.schedule?.blocks.length ? <ScheduleLine s={tonight.night.schedule} siteId={site.id} date={today} /> : null}
           <div className={styles.cardFoot}>
-            {tonightWorthIt ? <BestPick n={tonight} siteId={site.id} /> : <span className={styles.muted}>Not worth setting up.</span>}
+            {!tonightWorthIt ? (
+              <span className={styles.muted}>Not worth setting up.</span>
+            ) : tonight.night.schedule?.blocks.length ? (
+              <span />
+            ) : (
+              <BestPick n={tonight} siteId={site.id} />
+            )}
             <Link href={nightHref(today, site.id)}>Night details →</Link>
           </div>
         </div>
@@ -104,8 +112,9 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
                 {next.quality.agreement != null ? ` · models agree ${Math.round(next.quality.agreement * 100)} %` : ""}
               </div>
               <DewWarning q={next.quality} long />
+              {next.night.schedule?.blocks.length ? <ScheduleLine s={next.night.schedule} siteId={site.id} date={next.night.date} /> : null}
               <div className={styles.cardFoot}>
-                <BestPick n={next} siteId={site.id} />
+                {next.night.schedule?.blocks.length ? <span /> : <BestPick n={next} siteId={site.id} />}
                 <Link href={nightHref(next.night.date, site.id)}>Details →</Link>
               </div>
             </>

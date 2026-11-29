@@ -45,6 +45,18 @@ NOTIFY_DEFAULTS: dict[str, Any] = {
     "closingWeeks": 3,
 }
 
+# Planning → night schedule (web lib/planning/schedule.ts): how a night is cut into targets.
+SCHEDULE_DEFAULTS: dict[str, Any] = {
+    # Shortest block on one target, hours (a last block ending at dawn may be shorter, 30 min at least).
+    "minBlockHours": 2,
+    # One more filter in a night (one more flat set) must bring at least this many hours' worth.
+    "flatCost": 1,
+    # Each change of target costs this many hours' worth (slew, centring, refocus).
+    "switchCost": 0.25,
+    # Fill gaps none of your targets or plans can use with new ideas (Telescopius lists first).
+    "ideasForGaps": True,
+}
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     # Hours implied by a Match goal above this are flagged as unrealistic.
     "goalCapHours": 40,
@@ -58,6 +70,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "skyMonitor": dict(OBS_DEFAULTS["skyMonitor"]),
     # Planning: push tonight's verdict to a phone through ntfy (sent by the web app's /api/notify/tonight).
     "notify": dict(NOTIFY_DEFAULTS),
+    # Planning: how the night schedule cuts a night into targets.
+    "schedule": dict(SCHEDULE_DEFAULTS),
     # Live · Ingest: the folder NINA's frames land in (the SMB share's local path); empty = <data root>\.Download.
     "ingest": {"downloadDir": ""},
     # Library: more folders holding target folders (finished targets moved to another disk), scanned after the
@@ -207,7 +221,7 @@ def register(app: FastAPI, state) -> None:
     def _settings() -> dict[str, Any]:
         stored = {k: v for k, v in (cache.get_json("settings") or {}).items() if k not in RETIRED_SETTINGS}
         out = {**DEFAULT_SETTINGS, **stored}
-        for key in ("observatory", "advisor", "skyMonitor", "notify", "ingest", "library"):  # partial objects keep the defaults for missing fields
+        for key in ("observatory", "advisor", "skyMonitor", "notify", "schedule", "ingest", "library"):  # partial objects keep the defaults for missing fields
             out[key] = {**DEFAULT_SETTINGS[key], **(stored.get(key) or {})}
         return out
 
@@ -272,6 +286,17 @@ def register(app: FastAPI, state) -> None:
         if "dashboardUrl" in n and not (isinstance(n["dashboardUrl"], str) and (n["dashboardUrl"] == "" or n["dashboardUrl"].startswith(("http://", "https://")))):
             raise HTTPException(422, detail="notify.dashboardUrl must be empty or an http(s) URL")
         return n
+
+    def _check_schedule(g: Any) -> dict[str, Any]:
+        if not isinstance(g, dict) or set(g) - set(SCHEDULE_DEFAULTS):
+            raise HTTPException(422, detail="schedule: unknown fields")
+        limits = {"minBlockHours": (0.5, 8), "flatCost": (0, 5), "switchCost": (0, 3)}
+        for key, (lo, hi) in limits.items():
+            if key in g and (isinstance(g[key], bool) or not isinstance(g[key], (int, float)) or not lo <= g[key] <= hi):
+                raise HTTPException(422, detail=f"schedule.{key} must be between {lo} and {hi}")
+        if "ideasForGaps" in g and not isinstance(g["ideasForGaps"], bool):
+            raise HTTPException(422, detail="schedule.ideasForGaps must be true or false")
+        return g
 
     def _check_ingest(g: Any) -> dict[str, Any]:
         """The download folder: empty for <data root>\\.Download, else an existing folder auto-ingest can keep its
@@ -350,6 +375,8 @@ def register(app: FastAPI, state) -> None:
             body["skyMonitor"] = {**(stored.get("skyMonitor") or {}), **_check_sky(body["skyMonitor"])}
         if "notify" in body:
             body["notify"] = {**(stored.get("notify") or {}), **_check_notify(body["notify"])}
+        if "schedule" in body:
+            body["schedule"] = {**(stored.get("schedule") or {}), **_check_schedule(body["schedule"])}
         if "ingest" in body:
             body["ingest"] = {**(stored.get("ingest") or {}), **_check_ingest(body["ingest"])}
         if "library" in body:

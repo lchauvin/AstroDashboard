@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { CAMERA_PRESETS, TELESCOPE_PRESETS } from "@/lib/snr";
 import { FILTER_LETTERS, FILTER_NAMES, FILTER_PRESET_CHOICES, DEFAULT_FILTER_PRESETS, type FilterLetter } from "@/lib/planning/rig";
-import type { DetectedRig, RigSettings } from "@/lib/planning/types";
+import type { DetectedRig, RigSettings, ScheduleSettings } from "@/lib/planning/types";
 import { FilterChip } from "../ui";
 import styles from "./settings.module.css";
 
@@ -171,6 +171,53 @@ export function GoalCapForm({ cap }: { cap: number }) {
         Save
       </button>
       {msg ? <span className={styles.hint}>{msg}</span> : null}
+    </div>
+  );
+}
+
+/** Settings → Goals · Schedule: how the night schedule cuts a night into targets (lib/planning/schedule.ts). */
+export function ScheduleForm({ saved }: { saved: ScheduleSettings }) {
+  const router = useRouter();
+  const [v, setV] = useState({ minBlockHours: String(saved.minBlockHours), flatCost: String(saved.flatCost), switchCost: String(saved.switchCost), ideasForGaps: saved.ideasForGaps });
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div className={styles.grid2}>
+        <label className={styles.field}>
+          <span>Shortest block on one target (hours)</span>
+          <input className={styles.input} type="number" min={0.5} max={8} step={0.5} value={v.minBlockHours} onChange={(e) => setV({ ...v, minBlockHours: e.target.value })} />
+        </label>
+        <label className={styles.field}>
+          <span>One more filter (flat set) must bring at least (hours)</span>
+          <input className={styles.input} type="number" min={0} max={5} step={0.25} value={v.flatCost} onChange={(e) => setV({ ...v, flatCost: e.target.value })} />
+        </label>
+        <label className={styles.field}>
+          <span>Each change of target costs (hours)</span>
+          <input className={styles.input} type="number" min={0} max={3} step={0.25} value={v.switchCost} onChange={(e) => setV({ ...v, switchCost: e.target.value })} />
+        </label>
+      </div>
+      <label className={styles.check}>
+        <input type="checkbox" checked={v.ideasForGaps} onChange={(e) => setV({ ...v, ideasForGaps: e.target.checked })} />
+        Fill gaps none of your targets or plans can use with new ideas (Telescopius lists first)
+      </label>
+      <div className={styles.rowActions}>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={async () => {
+            try {
+              await put({ schedule: { minBlockHours: Number(v.minBlockHours), flatCost: Number(v.flatCost), switchCost: Number(v.switchCost), ideasForGaps: v.ideasForGaps } });
+              setMsg("Saved.");
+              router.refresh();
+            } catch (e) {
+              setMsg(e instanceof Error ? e.message : String(e));
+            }
+          }}
+        >
+          Save
+        </button>
+        {msg ? <span className={styles.hint}>{msg}</span> : null}
+      </div>
     </div>
   );
 }

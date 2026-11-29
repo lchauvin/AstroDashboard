@@ -565,6 +565,16 @@ On the real library (2026-11-17), Hα quality per hour ran Pelican 45, Flaming S
 
 **Not built:** a per-plan sub length and gain (NINA's template holds them), several sites per plan, and syncing plans with Telescopius lists both ways.
 
+### 6.9 Night schedule: several targets a night (2026-11-24)
+
+**Why.** The new site has walls and trees on the sides (horizon scanned with the telescope, §6.1). One target a night left the rest of the dark time unused once it went behind an obstruction. Planning now cuts each night into **long blocks, one target each**, switching only when the current one is obstructed or sinks, and preferring targets that share filters so the night needs few flat sets.
+
+**How** (`web/src/lib/planning/schedule.ts`, pinned by `scripts/verify-schedule.ts`). On the night's 10-min samples of darkness, each sample is worth, for a target and a filter: one hour of imaging (covering the night comes first) plus v ÷ vmax, where v is the per-sample form of `filterValue` (moonless sky ÷ sky now × need × (1 ± moon sensitivity, + with the moon down) × stage weight). When Astrospheric covers the night, your sky rule's filter for the target takes its highest need, so the rules lead as they do in the ranking. Need stops counting once a filter's remaining goal hours are used (more time on a target still counts). A dynamic programme picks the blocks: one target over part of one of its usable runs, at least the shortest block long (2 h by default; a last block of one of your targets ending at dawn may be 30 min); each change of target costs `switchCost`, each filter used `flatCost` (one more flat set). It runs once per filter set of up to 4 filters and keeps the best total. Your targets and active plans come first; idle runs of at least a block are then offered to new ideas (Telescopius list targets first), filters already in the night being free. Inside a block each sample takes the best filter of the set, then runs under an hour are merged ("OIII until moonrise, then Hα"). Each block says why it ends (dawn, sinks below the floor, behind the horizon at az … , back to …) and which others are up for ≥ 80 % of it. About 7 ms a night.
+
+**Where.** The night page's **Schedule** section: a chart (each scheduled target's altitude, thick and coloured by filter during its block, its floor dotted, cloudy forecast hours hatched, unused time marked), the blocks with filters and times, "Ends: …", alternatives (click to lock one), Lock / Skip tonight, imaging hours of the dark and **Flats (n filters)**; controls for a main target, the shortest block and ideas for gaps (all in the URL). The overview's tonight and next-good-night cards (when within the week) list the blocks, the 7-night tiles say "2 targets · 11h10 · 1 flat", and the ntfy verdict has one 🎯 line per block and a 🧪 flats line. Defaults are in Settings → Goals · Schedule (shortest block 2 h, one more filter must bring 1 h, a target change costs 0.25 h, ideas for gaps on), stored as `schedule` in the dashboard settings.
+
+**Advice only:** nothing is sent to NINA (hands-off rule). **Not built:** flats per rotation (one flat set per filter is assumed), meridian-flip timing, clouds in the optimisation (shown only), and carrying one night's planned hours into the next night's needs.
+
 ---
 
 ## 7. Design

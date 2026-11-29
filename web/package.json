@@ -13,7 +13,8 @@
     "check:planner": "node --import tsx scripts/verify-planner.ts",
     "check:visibility": "node --import tsx scripts/verify-visibility.ts",
     "check:horizon": "node --import tsx scripts/verify-horizon-edit.ts",
-    "verify": "npm run typecheck && npm run check:snr && npm run check:ephemeris && npm run check:planner && npm run check:visibility && npm run check:horizon"
+    "check:schedule": "node --import tsx scripts/verify-schedule.ts",
+    "verify": "npm run typecheck && npm run check:snr && npm run check:ephemeris && npm run check:planner && npm run check:visibility && npm run check:horizon && npm run check:schedule"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",

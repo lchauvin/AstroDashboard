@@ -17,11 +17,18 @@ import { loadPlanningData, ratedNights } from "@/server/planning";
 import { loadSkyEvents } from "@/server/telescopius";
 import pageStyles from "../../../library/library.module.css";
 import { targetHref } from "@/lib/planning/planDoc";
+import { ScheduleSection } from "@/components/planning/Schedule";
+import { ScheduleControls } from "@/components/planning/ScheduleControls";
+import { parseScheduleQuery } from "@/components/planning/scheduleHref";
+import { CLEAR_CLOUD } from "@/lib/planning/forecast";
+import { SCHEDULE_DEFAULTS } from "@/lib/planning/schedule";
+import { nightSeries } from "@/lib/planning/series";
+import { siteFor } from "@/server/planning";
 
 export const dynamic = "force-dynamic";
 
 type Params = { date: string };
-type Search = { site?: string };
+type Search = Record<string, string | string[] | undefined>;
 
 const RECOMMENDED = 5;
 const IDEAS = 3;
@@ -45,7 +52,16 @@ export default async function NightPage({ params, searchParams }: { params: Prom
       </main>
     );
   }
-  const rated = await ratedNights(res.data, sp.site, date, 1);
+  const siteId = siteFor(res.data, typeof sp.site === "string" ? sp.site : null)?.id;
+  if (!siteId) notFound();
+  const query = parseScheduleQuery(siteId, sp);
+  const saved = { ...SCHEDULE_DEFAULTS, ...res.data.context.settings.schedule };
+  const rated = await ratedNights(res.data, siteId, date, 1, false, {
+    main: query.main,
+    exclude: query.exclude,
+    ...(query.minBlock != null ? { minBlockHours: query.minBlock } : {}),
+    ...(query.ideas != null ? { ideasForGaps: query.ideas } : {}),
+  });
   if (!rated) notFound();
   const { result, nights } = rated;
   const site = result.site;
@@ -56,6 +72,17 @@ export default async function NightPage({ params, searchParams }: { params: Prom
   const today = isoDate(new Date());
   const skyEvents = await loadSkyEvents(site.id);
   const events = relevantEvents(skyEvents?.events ?? []).filter((e) => eventNight(e) === date);
+  const schedule = result.schedule;
+  const seen = new Set<string>();
+  const chartTargets = schedule.blocks
+    .filter((b) => !seen.has(b.key) && seen.add(b.key))
+    .map((b) => ({ key: b.key, title: b.title, points: nightSeries(site, result.tonight, b.ra, b.dec) }));
+  const cloudy = (n.forecast?.hours ?? [])
+    .filter((x) => x.cloud && x.cloud.value >= CLEAR_CLOUD)
+    .map((x) => ({ start: x.ms - ((x.step ?? 1) * 3_600_000) / 2, end: x.ms + ((x.step ?? 1) * 3_600_000) / 2 }));
+  const titles: Record<string, string> = Object.fromEntries([...result.yours, ...result.ideas].map((p) => [p.key, p.title]));
+  const mainOptions = result.yours.filter((p) => p.tonightHours > 0).map((p) => ({ key: p.key, title: p.title }));
+  if (query.main && !mainOptions.some((o) => o.key === query.main)) mainOptions.push({ key: query.main, title: titles[query.main] ?? query.main });
 
   return (
     <main className="page">
@@ -109,6 +136,14 @@ export default async function NightPage({ params, searchParams }: { params: Prom
           <SkyEvents events={events} siteId={site.id} showNight={false} />
         </section>
       ) : null}
+
+      <section style={{ marginBottom: 32 }}>
+        <h2 className="section-title">Schedule</h2>
+        <ScheduleControls date={date} query={query} options={mainOptions} minBlockDefault={saved.minBlockHours} ideasDefault={saved.ideasForGaps} />
+        <div style={{ marginTop: 14 }}>
+          <ScheduleSection schedule={schedule} date={date} query={query} targets={chartTargets} cloudy={cloudy} titles={titles} />
+        </div>
+      </section>
 
       {q.level === "poor" ? null : (
         <section>
