@@ -14,16 +14,18 @@ import { FramingBlock, framesOf, framingMetrics, useSessionFraming } from "./Fra
 import { FrameTable } from "./FrameTable";
 import { PreviewModal } from "./PreviewModal";
 import { byFilter, calibrationEntries, groupFindings, panelsOf, scopeFindings, worst } from "./scope";
+import { TimeBudget } from "./TimeBudget";
 import { Timeline } from "./Timeline";
 import { jobLabel } from "./useJobs";
 import styles from "./Diagnostics.module.css";
 
-export type Section = "summary" | "night" | "frames" | "calibration";
+export type Section = "summary" | "night" | "frames" | "calibration" | "time";
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "summary", label: "Summary" },
   { id: "night", label: "Through the night" },
   { id: "frames", label: "Frames" },
   { id: "calibration", label: "Calibration" },
+  { id: "time", label: "Time" },
 ];
 
 export function SessionDiagnostics({
@@ -283,6 +285,7 @@ export function SessionDiagnostics({
             per 150 frames) and keeps the results in the dashboard.
           </p>
           <FramingBlock state={framing} panel={null} />
+          {detail.session.date ? <TimeBudget date={detail.session.date} revisionId={detail.revision.id} /> : null}
         </>
       ) : (
         <>
@@ -395,6 +398,10 @@ export function SessionDiagnostics({
           ) : null}
 
           {section === "calibration" ? <Calibration result={r} entries={scope.cal} flats={scope.flats} mosaic={panels.length > 0 && !panel} /> : null}
+
+          {section === "time" ? (
+            detail.session.date ? <TimeBudget date={detail.session.date} revisionId={detail.revision.id} /> : <p className="muted">This night has no date.</p>
+          ) : null}
         </>
       )}
 

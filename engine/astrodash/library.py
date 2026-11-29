@@ -104,6 +104,12 @@ class Library:
         # Kept for Planning: rig detection, and the raw biases that give the sky pedestal.
         self.ok_lights = [f for f in frames if f.kind == "LIGHT" and f.area == "session" and f.status == "ok"]
         self.library_frames = [f for f in frames if f.area == "library"]
+        # Every light shot, kept or set aside, by the night in its header, all targets (Diagnostics › Time).
+        self.night_lights: dict[str, list[Frame]] = defaultdict(list)
+        for f in frames:
+            if (f.kind == "LIGHT" and f.area in ("session", "quarantine") and f.night
+                    and f.status in ("ok", "rejected", "quarantined")):
+                self.night_lights[f.night.isoformat()].append(f)
 
         self.darks = DarkLibrary(
             [f for f in frames if f.area == "library"],

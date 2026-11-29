@@ -61,6 +61,16 @@ back and the mount slewed back where it was. The panorama fills in live (frames 
 `var/horizon-scans/`); the result can be corrected with brushes and a line tool, then goes into the site's horizon editor as a
 draft — saved only with the site. `--fake-observatory` simulates a sky with trees, a lit roof and a light dome.
 
+**Time** (Diagnostics → a night → Time): where the night's dark hours went, every target of the night, from the lights'
+headers alone (so every night has one, analysed or not). Astronomical dusk to dawn at the lights' site, cut into exposure
+kept and rejected, download (the night's shortest pauses), and the rest of each pause named after what changed across it:
+the target (slew, centre, guiding), the pier side (meridian flip), the focuser with 30 s–15 min (autofocus), the filter, or
+nothing under 5 min (dither and settle); longer pauses are clouds when Diagnostics saw clouds next to them, else pauses;
+plus the time before the first frame and after the last. A bar from dusk to dawn shows it, a table adds it up, and plain
+statements say what it costs or would give back: dithering every 3 frames instead of every one, longer subs, autofocus runs
+that come with a filter change (filter offsets would save them), a late start. *Night after night* puts the same budget for
+the last 30 nights side by side, to see whether a change in NINA paid off (PLAN.md §4.5).
+
 ## Run
 
 Two services (registered in `project-dashboard.json`). `.\start.ps1` (or double-click `start.cmd`) starts both,

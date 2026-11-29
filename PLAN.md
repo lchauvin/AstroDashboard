@@ -283,6 +283,37 @@ Is each night framed like the one before it, as far as dithering explains? `fram
 - **Where it shows.** Library → target → Sessions: a *Framing* column (✓/⚠/✗ and the corner shift, one mark per mosaic panel, the numbers on hover), from a sample of 12 lights per night measured in the background after each scan. Diagnostics: a *Framing* block on the Summary (the verdict, and the night's dither against its change of rotation) and a *Framing* column per frame, from every light of the night (measured on first view, or as the last phase of an analysis); *Through the night* plots three Framing metrics with their reference lines: each light against the night's framing (shift and rotation, against the dither line), its rotation in px at the corners (against ± the dither: field rotation shows as a slope) and against the reference night (against "aligned up to"). Live: a line under the last image, for the newest light on disk, sent to the revision auto-ingest would send it to (its folder once ingested, else tonight's choice, the ingest plan, or NINA's object matched to a target).
 - **On the real library (2026-10-20):** IC 405 NIGHT_2026-10-19 (100 lights): spread 39 px, dither 32 px, rotation changed 1.2° (47 px at the corners: a step across a gap in the frames at about 22:30, then a steady turn of field rotation until dawn, with a small step at the 04:25 flip), so 39 of the 100 lights sit beyond the dither line; NIGHT_2026-10-17: dither 45 px, rotation 0.12°, only dithering. Spreads within a night 15–60 px; nights re-centred 10–50 px apart. Flagged ✗: IC 405's 2026 nights against 2025 (145 px, 1.6°), NGC 6888 (camera turned 25° on 07-07, back on 07-12), NGC 7635 09-14 (224 px), Sh2-114 08-04 (1.6°), IC 63 08-31, IC 1805 09-29 and NGC 281 08-10 (60–85 px).
 
+
+### 4.5 Time: where the night went (2026-11-28)
+
+Diagnostics → a night → **Time** (`engine/astrodash/timebudget.py`, `api_timebudget.py`: `/api/timebudget/nights`,
+`/api/timebudget/nights/{date}`). Headers only, so every night has a budget, analysed or not, and Diagnostics' verdicts refine it
+where there are some.
+
+- **A night** is every light whose header puts it on that night (noon to noon), every target and panel, set-aside lights included.
+  The dark window is astronomical dusk to dawn at the lights' own site (SITELAT/SITELONG, else the default site); nautical when the sun
+  never gets 18° down.
+- **Every second of it** is exposure kept, exposure rejected (set aside in the Library or rejected by the night's Diagnostics), download,
+  or the rest of a pause, named after what changed across it, in this order: the target or panel (target change: slew, centre, guiding
+  back, ≤ 30 min), the pier side (meridian flip, ≤ 30 min), the focuser with 30 s–15 min (autofocus; a shorter move is a filter offset),
+  the filter (≤ 5 min), nothing at all under 5 min (dither & settle); longer is **clouds** when Diagnostics flagged clouds on the light
+  before or after, else a **pause** (the safety monitor, guiding lost, a wait). Download is the night's 20th-percentile pause (at most
+  20 s), and every pause starts with it; a pause under 3 s longer is noise. Then the time before the first frame and after the last.
+  Exposure outside the window is twilight, drawn but not counted.
+- **What it says**, never why (pauses do not tell it): dithering ≥ 5 % of the dark gives the cadence (frames per dither, from the targets
+  that dither) and what every 2 or 3 times the cadence would give back, with the dithers left per filter; a settle ≥ 30 s points at
+  PHD2's settle settings; download and dithering ≥ 10 % of a frame's time gives the share with subs twice as long; autofocus runs, and
+  how many came with a filter change (filter offsets would save them); a late start or an early stop ≥ 20 min; pauses ≥ 10 min; flips
+  ≥ 15 min; rejection ≥ 10 % of the exposure.
+- **Night after night**: the same budget for the last 30 nights, as shares of each dark window.
+
+**On the real library (2026-11-28):** 76 nights. NGC 281 R2, 2026-11-21: 11h16 of dark, 55 % kept, 17 % rejected, download 1.9 s a frame,
+21 dithers of 22 s about every 5 frames, 18 autofocus runs of 2 min of which 16 came with a filter change, 2h03 of clouds. M 31,
+2026-09-14: 153 dithers, 19 % of the dark.
+
+**Not built:** PHD2's own settle times (the guiding history is not kept across nights), and the sky monitor's verdicts (only its last 50
+log lines are kept), which would tell clouds from other pauses more often.
+
 ---
 
 ## 5. Section 3 — Live
