@@ -25,9 +25,11 @@ export function StackViewer({
   alt: string;
   dimmed: boolean;
   note: string | null;
-  onState: (state: "ok" | "error") => void;
+  /** How the image `src` ended: shown, or failed. */
+  onState: (state: "ok" | "error", src: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const img = useRef<HTMLImageElement>(null);
   const [v, setV] = useState<View>({ z: 1, x: 0, y: 0 });
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [hint, setHint] = useState(false);
@@ -105,6 +107,12 @@ export function StackViewer({
     return () => ro.disconnect();
   }, [clamp, measure]);
   useEffect(() => () => clearTimeout(hintTimer.current), []);
+  // An image already complete when it is set (the browser had it) may never fire its load event to React.
+  useEffect(() => {
+    const im = img.current;
+    if (im?.complete && im.naturalWidth) onState("ok", src);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src]);
 
   const devicePxPerImagePx = nat && boxW ? (v.z * boxW * screenK) / nat.w : 1;
   const oneToOne = nat && boxW ? nat.w / (boxW * screenK) : 1;
@@ -172,6 +180,7 @@ export function StackViewer({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
+          ref={img}
           src={src}
           alt=""
           draggable={false}
@@ -181,9 +190,9 @@ export function StackViewer({
             const im = e.currentTarget;
             if (!nat || nat.w !== im.naturalWidth || nat.h !== im.naturalHeight) setNat({ w: im.naturalWidth, h: im.naturalHeight });
             measure();
-            onState("ok");
+            onState("ok", src);
           }}
-          onError={() => onState("error")}
+          onError={() => onState("error", src)}
         />
         {note ? <span className={s.frameNote}>{note}</span> : null}
         {hint ? <span className={s.zoomHint}>Ctrl + scroll, or double-click, to zoom</span> : null}

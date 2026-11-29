@@ -31,7 +31,9 @@ export function StackPreview({ revId, panels }: { revId: string; panels: string[
   const [upto, setUpto] = useState<string | null>(null);
   const [without, setWithout] = useState<string | null>(null);
   const [gradient, setGradient] = useState(true);
-  const [imgState, setImgState] = useState<"loading" | "ok" | "error">("loading");
+  // What the last image to finish did, and which one it was: an image is loading until its own URL is here. (Kept by
+  // URL rather than reset on each new one, since a cached image can finish before an effect would have reset it.)
+  const [imgDone, setImgDone] = useState<{ src: string; state: "ok" | "error" } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
   const base = `/engine/api/stacks/${encodeURIComponent(revId)}`;
@@ -90,6 +92,17 @@ export function StackPreview({ revId, panels }: { revId: string; panels: string[
     }
     return [...out].sort();
   }, [built, view]);
+  // The stack's other nights, which have none of this view's filters: said under the slider, with what they do have.
+  const elsewhere = useMemo(() => {
+    const out = new Map<string, Set<string>>();
+    for (const f of built?.filters ?? []) {
+      for (const n of f.nights) {
+        if (!n.date || !n.used || dates.includes(n.date)) continue;
+        out.set(n.date, (out.get(n.date) ?? new Set()).add(f.filter));
+      }
+    }
+    return [...out.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [built, dates]);
   // Kept as a date, so another view stays on the same night (or the last of its own before it).
   const step = upto == null ? dates.length - 1 : Math.max(0, dates.filter((d) => d <= upto).length - 1);
   const uptoDate = upto != null && step < dates.length - 1 ? dates[step] : null;
@@ -135,7 +148,7 @@ export function StackPreview({ revId, panels }: { revId: string; panels: string[
     if (!gradient) p.set("gradient", "false");
     return `${base}/image.jpg?${p}`;
   }, [base, view, stamp, panel, uptoDate, without, gradient]);
-  useEffect(() => setImgState("loading"), [src]);
+  const imgState = imgDone?.src === src ? imgDone.state : "loading";
 
   const channels = view ? channelsOf(view) : [];
   const shown = (built?.filters ?? []).filter((f) => channels.includes(f.filter));
@@ -275,90 +288,116 @@ export function StackPreview({ revId, panels }: { revId: string; panels: string[
             ) : null}
           </div>
 
-          {dates.length > 1 ? (
-            <div className={s.slider}>
-              <div className={s.sliderHead}>
-                <span className="eyebrow">Nights</span>
-                <span className="num">
-                  {uptoDate ? `up to ${shortDate(uptoDate)} · ${step + 1} of ${dates.length}` : `all ${dates.length} nights`}
+          {/* The image, and beside it what is used while looking at it: the slider, the nights, the noise. */}
+          <div className={s.workspace}>
+            <div className={s.stage}>
+              {src ? (
+                <StackViewer
+                  src={src}
+                  alt={`Stack preview, ${view}`}
+                  dimmed={imgState === "loading"}
+                  note={imgState === "error" ? "Nothing to show for this view up to that night." : null}
+                  onState={(state, loaded) => setImgDone({ src: loaded, state })}
+                />
+              ) : null}
+              <div className={s.caption}>
+                <span>
+                  {shown.map((f) => {
+                    const secs = f.nights.filter((n) => (!uptoDate || (n.date ?? "") <= uptoDate) && n.folder !== without).reduce((a, n) => a + n.seconds, 0);
+                    return `${filterLabel(f.filter)} ${hours(secs)}`;
+                  }).join(" · ")}
+                  {gradient && view && analysis?.filters[channels[0]]
+                    ? ` · gradient removed: ${channels.map((c) => analysis.filters[c]?.gradient).filter((g) => g != null).map((g) => `${g?.toFixed(0)} %`).join(" / ")} of the sky`
+                    : !gradient
+                      ? " · as stacked (the reference frame's own gradient)"
+                      : ""}
+                  {view === "SHO" ? " · green removed (SCNR)" : ""}
+                  {analysis?.filters[channels[0]] ? ` · crop keeps ${Math.round(100 * analysis.filters[channels[0]].crop.kept)} % of the field` : ""}
+                </span>
+                <span>
+                  Built {built.at ? relativeTime(new Date(built.at * 1000).toISOString()) : ""} · {built.shape[1]}×{built.shape[0]} px (binned {built.bin}×{built.bin}) ·{" "}
+                  {megabytes(built.bytes)}
+                  <span className={s.actions} style={{ marginLeft: 12 }}>
+                    {confirm ? (
+                      <>
+                        Discard {megabytes(built.bytes)}?
+                        <button type="button" className={`${s.link} ${s.danger}`} disabled={sending} onClick={discard}>
+                          Yes, discard
+                        </button>
+                        <button type="button" className={s.link} onClick={() => setConfirm(false)}>
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className={s.link} disabled={sending || busy(status)} onClick={() => build(true)} title="A new reference frame and reference images, every night stacked again">
+                          Rebuild
+                        </button>
+                        <button type="button" className={s.link} disabled={sending || busy(status)} onClick={() => setConfirm(true)}>
+                          <Trash2 size={11} strokeWidth={1.8} /> Discard
+                        </button>
+                      </>
+                    )}
+                  </span>
                 </span>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={dates.length - 1}
-                value={step}
-                onChange={(e) => {
-                  const i = Number(e.target.value);
-                  setUpto(i >= dates.length - 1 ? null : dates[i]);
-                }}
-                aria-label="Stack the nights up to"
+
+            </div>
+            <aside className={s.side}>
+              {dates.length > 1 ? (
+                <div className={s.slider}>
+                  <div className={s.sliderHead}>
+                    <span className="eyebrow">Nights</span>
+                    <span className="num">
+                      {uptoDate ? `up to ${shortDate(uptoDate)} · ${step + 1} of ${dates.length}` : `all ${dates.length} nights`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={dates.length - 1}
+                    value={step}
+                    onChange={(e) => {
+                      const i = Number(e.target.value);
+                      setUpto(i >= dates.length - 1 ? null : dates[i]);
+                    }}
+                    aria-label="Stack the nights up to"
+                  />
+                </div>
+              ) : dates.length === 1 ? (
+                <div className={s.slider}>
+                  <div className={s.sliderHead}>
+                    <span className="eyebrow">Nights</span>
+                    <span className="num">1 night · {shortDate(dates[0])}</span>
+                  </div>
+                </div>
+              ) : null}
+              {elsewhere.length ? (
+                <div className={s.elsewhere}>
+                  <Tip
+                    tip={`${elsewhere.length} more night${elsewhere.length > 1 ? "s" : ""} in this stack without ${channels.map(filterLabel).join(", ")}: ${elsewhere
+                      .map(([d, fs]) => `${shortDate(d)} (${[...fs].map(filterLabel).join(" ")})`)
+                      .join(", ")}. Their filters' views show them.`}
+                  >
+                    +{elsewhere.length} night{elsewhere.length > 1 ? "s" : ""} in other views
+                    <Info size={12} strokeWidth={1.8} className={s.infoIcon} aria-hidden="true" />
+                  </Tip>
+                </div>
+              ) : null}
+
+              <NightList
+                filters={shown}
+                analysis={analysis}
+                upto={uptoDate}
+                last={dates[dates.length - 1] ?? null}
+                onUpto={setUpto}
+                without={without}
+                onWithout={setWithout}
               />
-            </div>
-          ) : dates.length === 1 ? (
-            <div className={s.slider}>
-              <div className={s.sliderHead}>
-                <span className="eyebrow">Nights</span>
-                <span className="num">1 night · {shortDate(dates[0])}</span>
-              </div>
-            </div>
-          ) : null}
-
-          {src ? (
-            <StackViewer
-              src={src}
-              alt={`Stack preview, ${view}`}
-              dimmed={imgState === "loading"}
-              note={imgState === "error" ? "Nothing to show for this view up to that night." : null}
-              onState={setImgState}
-            />
-          ) : null}
-          <div className={s.caption}>
-            <span>
-              {shown.map((f) => {
-                const secs = f.nights.filter((n) => (!uptoDate || (n.date ?? "") <= uptoDate) && n.folder !== without).reduce((a, n) => a + n.seconds, 0);
-                return `${filterLabel(f.filter)} ${hours(secs)}`;
-              }).join(" · ")}
-              {gradient && view && analysis?.filters[channels[0]]
-                ? ` · gradient removed: ${channels.map((c) => analysis.filters[c]?.gradient).filter((g) => g != null).map((g) => `${g?.toFixed(0)} %`).join(" / ")} of the sky`
-                : !gradient
-                  ? " · as stacked (the reference frame's own gradient)"
-                  : ""}
-              {view === "SHO" ? " · green removed (SCNR)" : ""}
-              {analysis?.filters[channels[0]] ? ` · crop keeps ${Math.round(100 * analysis.filters[channels[0]].crop.kept)} % of the field` : ""}
-            </span>
-            <span>
-              Built {built.at ? relativeTime(new Date(built.at * 1000).toISOString()) : ""} · {built.shape[1]}×{built.shape[0]} px (binned {built.bin}×{built.bin}) ·{" "}
-              {megabytes(built.bytes)}
-              <span className={s.actions} style={{ marginLeft: 12 }}>
-                {confirm ? (
-                  <>
-                    Discard {megabytes(built.bytes)}?
-                    <button type="button" className={`${s.link} ${s.danger}`} disabled={sending} onClick={discard}>
-                      Yes, discard
-                    </button>
-                    <button type="button" className={s.link} onClick={() => setConfirm(false)}>
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button type="button" className={s.link} disabled={sending || busy(status)} onClick={() => build(true)} title="A new reference frame and reference images, every night stacked again">
-                      Rebuild
-                    </button>
-                    <button type="button" className={s.link} disabled={sending || busy(status)} onClick={() => setConfirm(true)}>
-                      <Trash2 size={11} strokeWidth={1.8} /> Discard
-                    </button>
-                  </>
-                )}
-              </span>
-            </span>
+              <NoiseChart filters={shown.map((f) => f.filter)} analysis={analysis} upto={uptoDate} without={without} />
+            </aside>
           </div>
-
-          <div className={s.columns}>
-            <NightsTable filters={shown} analysis={analysis} without={without} onWithout={setWithout} />
-            <NoiseChart filters={shown.map((f) => f.filter)} analysis={analysis} upto={uptoDate} without={without} />
-          </div>
+          <NightsTable filters={shown} analysis={analysis} without={without} onWithout={setWithout} />
           {built.noPedestal ? (
             <p className={s.note}>
               <StatusIcon level="warn" size={12} /> {built.noPedestal} lights had no raw bias at their settings in the calibration library: their
@@ -375,6 +414,94 @@ function verdictIcon(v: "helps" | "little" | "hurts" | null) {
   if (v === "helps") return <StatusIcon level="ok" size={12} label="Lowers the stack's noise as its weight says it should" />;
   if (v === "hurts") return <StatusIcon level="warn" size={12} label="The stack's noise is higher with this night than without it" />;
   return <StatusIcon level="info" size={12} label="Lowers the noise less than its weight says" />;
+}
+
+/** "without" / "with it": the stack without one night, or back with every night. */
+function WithoutToggle({ folder, without, onWithout }: { folder: string; without: string | null; onWithout: (folder: string | null) => void }) {
+  const off = without === folder;
+  return (
+    <button
+      type="button"
+      className={off ? `${s.link} ${s.linkActive}` : s.link}
+      aria-pressed={off}
+      onClick={() => onWithout(off ? null : folder)}
+      title={off ? "Put this night back in the stack" : "Show the stack without this night"}
+    >
+      {off ? "with it" : "without"}
+    </button>
+  );
+}
+
+/** The nights beside the image: click a date to stack up to it, leave one out, and see what each does to the noise. */
+function NightList({
+  filters,
+  analysis,
+  upto,
+  last,
+  onUpto,
+  without,
+  onWithout,
+}: {
+  filters: { filter: string; nights: StackNight[] }[];
+  analysis: StackAnalysis | null;
+  upto: string | null;
+  last: string | null;
+  onUpto: (date: string | null) => void;
+  without: string | null;
+  onWithout: (folder: string | null) => void;
+}) {
+  const nights = new Map<string, { folder: string; date: string; seconds: number; filters: { f: string; c: StackAnalysis["filters"][string]["contributions"][number] | undefined }[] }>();
+  for (const f of filters) {
+    for (const n of f.nights) {
+      if (!n.date || !n.used) continue;
+      const row = nights.get(n.folder) ?? { folder: n.folder, date: n.date, seconds: 0, filters: [] };
+      row.seconds += n.seconds;
+      row.filters.push({ f: f.filter, c: analysis?.filters[f.filter]?.contributions.find((x) => x.folder === n.folder) });
+      nights.set(n.folder, row);
+    }
+  }
+  const rows = [...nights.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (rows.length < 2) return null;
+  return (
+    <div>
+      <h3 className="eyebrow">The nights</h3>
+      <ul className={s.nightList}>
+        {rows.map((r) => {
+          const inStack = (!upto || r.date <= upto) && without !== r.folder;
+          return (
+            <li key={r.folder} className={inStack ? undefined : s.nightOut}>
+              <button
+                type="button"
+                className={s.nightDate}
+                onClick={() => onUpto(r.date === last ? null : r.date)}
+                title="Stack the nights up to this one"
+                aria-current={(upto ?? last) === r.date ? "true" : undefined}
+              >
+                {shortDate(r.date)}
+              </button>
+              <span className="num">{hours(r.seconds)}</span>
+              <span className={s.nightNoise}>
+                {r.filters.map(({ f, c }) =>
+                  c && c.measured != null ? (
+                    <Tip
+                      key={f}
+                      tip={`${filterLabel(f)}: noise ${c.measured > 0 ? "−" : "+"}${Math.abs(100 * c.measured).toFixed(1)} % with this night (its weight promised −${(100 * (c.expected ?? 0)).toFixed(1)} %)`}
+                    >
+                      <span className={s.nightVerdict}>
+                        <FilterChip filter={f} />
+                        {verdictIcon(c.verdict)}
+                      </span>
+                    </Tip>
+                  ) : null,
+                )}
+              </span>
+              <WithoutToggle folder={r.folder} without={without} onWithout={onWithout} />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 /** Each night and filter: what went in, how its sky compared with the reference, and what it does to the noise. */
@@ -394,10 +521,12 @@ function NightsTable({
     .sort((a, b) => (a.n.date ?? "").localeCompare(b.n.date ?? "") || a.f.localeCompare(b.f));
   if (!rows.length) return null;
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div className={s.tableWrap}>
+      <h3 className="eyebrow">Each night and filter</h3>
       <table className={`table ${s.table}`}>
         <thead>
           <tr>
+            <th aria-label="Show the stack with or without the night" />
             <th>Night</th>
             <th>Filter</th>
             <th className="num">Lights</th>
@@ -419,14 +548,16 @@ function NightsTable({
                 Noise
               </Tip>
             </th>
-            <th aria-hidden="true" />
           </tr>
         </thead>
         <tbody>
           {rows.map(({ f, n }) => {
             const c = analysis?.filters[f]?.contributions.find((x) => x.folder === n.folder);
             return (
-              <tr key={`${n.folder}-${f}`}>
+              <tr key={`${n.folder}-${f}`} className={without === n.folder ? s.rowWithout : undefined}>
+                <td>
+                  <WithoutToggle folder={n.folder} without={without} onWithout={onWithout} />
+                </td>
                 <td>{shortDate(n.date)}</td>
                 <td>
                   <FilterChip filter={f} />
@@ -453,16 +584,6 @@ function NightsTable({
                   ) : (
                     <span className="muted">—</span>
                   )}
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className={without === n.folder ? `${s.link} ${s.linkActive}` : s.link}
-                    onClick={() => onWithout(without === n.folder ? null : n.folder)}
-                    title="Show the stack without this night"
-                  >
-                    {without === n.folder ? "with it" : "without"}
-                  </button>
                 </td>
               </tr>
             );
@@ -508,22 +629,30 @@ function NoiseChart({
   if (!series.length) return null;
   return (
     <div>
-      <h3 className="eyebrow">Noise as the nights add up</h3>
+      <h3 className="eyebrow">
+        <Tip
+          tip={
+            <span className={s.howTip}>
+              Ringed: {upto ? `the stack up to ${shortDate(upto)}, where the slider is` : "every night, where the slider is"}
+              {without ? " (the curve keeps every night: without one is not on it)" : ""}. Relative to the first night. The dashed line is
+              √t: every hour as good as the first night&apos;s. Below it, later nights were better; flattening above it, more hours stop
+              paying (gradients, walking noise, poor nights).
+            </span>
+          }
+        >
+          Noise as the nights add up
+          <Info size={12} strokeWidth={1.8} className={s.infoIcon} aria-hidden="true" />
+        </Tip>
+      </h3>
       <LineChart
         series={series}
         xLabel={(x) => hours(x * 3600)}
         unit=""
         digits={2}
-        height={190}
+        height={170}
         ariaLabel="The stack's background noise against its hours, relative to the first night, with the √t line"
         marks={marks}
       />
-      <p className={s.note}>
-        Ringed: {upto ? `the stack up to ${shortDate(upto)}, where the slider is` : "every night, where the slider is"}
-        {without ? " (the curve keeps every night: without one is not on it)" : ""}. Relative to the first night. The dashed line is √t:
-        every hour as good as the first night&apos;s. Below it, later nights were better; flattening above it, more hours stop paying
-        (gradients, walking noise, poor nights).
-      </p>
     </div>
   );
 }

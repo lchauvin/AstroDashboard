@@ -357,3 +357,103 @@
 :global([data-theme="night"]) .zoomHint {
   color: var(--color-text);
 }
+
+/* The workspace: the image, and a sidebar with the slider, the nights and the noise curve beside it. */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  align-items: start;
+  margin-bottom: 26px;
+}
+
+.stage {
+  min-width: 0;
+}
+
+.side {
+  display: grid;
+  gap: 20px;
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+
+.side .slider {
+  margin-bottom: 0;
+}
+
+@media (max-width: 1000px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .side {
+    position: static;
+  }
+}
+
+.nightList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.nightList li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.nightOut {
+  opacity: 0.45;
+}
+
+.nightDate {
+  text-align: left;
+  color: var(--color-text);
+}
+
+.nightDate:hover,
+.nightDate[aria-current] {
+  color: var(--color-accent-700);
+}
+
+.nightDate[aria-current] {
+  font-weight: 600;
+}
+
+.nightNoise {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.nightVerdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.rowWithout td {
+  opacity: 0.5;
+}
+
+/* Under the slider: the stack's nights this view's filters do not have. */
+.elsewhere {
+  margin-top: -10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.elsewhere .infoIcon {
+  margin-left: 5px;
+}
