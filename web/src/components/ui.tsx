@@ -61,14 +61,19 @@ export function Tip({
   tip,
   block = false,
   side = "top",
+  wide = false,
 }: {
   children: React.ReactNode;
   tip: React.ReactNode;
   block?: boolean;
   /** "left" for tall tips inside a clipping (scrolling) container, where there is no room above. */
   side?: "top" | "left";
+  /** A paragraph rather than a line: up to 440 px wide, starting at the trigger's left edge (for a title at the page's edge). */
+  wide?: boolean;
 }) {
-  const cls = [styles.tip, block ? styles.tipBlock : null, side === "left" ? styles.tipLeft : null].filter(Boolean).join(" ");
+  const cls = [styles.tip, block ? styles.tipBlock : null, side === "left" ? styles.tipLeft : null, wide ? styles.tipWide : null]
+    .filter(Boolean)
+    .join(" ");
   return (
     <span className={cls} tabIndex={0}>
       {children}

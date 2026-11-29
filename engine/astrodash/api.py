@@ -13,9 +13,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from . import (__version__, api_framing, api_horizon, api_leaks, api_live, api_match, api_organizer, api_planning, api_plans,
-               api_target_images, api_telescopius, api_timebudget, planning)
+               api_stack, api_target_images, api_telescopius, api_timebudget, planning)
 from .api_framing import FramingService
 from .api_match import MatchService
+from .api_stack import StackService
 from .api_timebudget import TimeBudgetService
 from .cache import HeaderCache
 from .config import Config, archive_dirs
@@ -71,6 +72,7 @@ class EngineState:
         self.framing = FramingService(cfg, self.cache, lambda: self.library)
         self.match = MatchService(cfg, self.cache, lambda: self.library)
         self.timebudget = TimeBudgetService(cfg, self.cache, lambda: self.library)
+        self.stack = StackService(cfg, self.cache, lambda: self.library)
         self.warm_framing = False  # measure every night's framing sample after each scan (the real engine only)
 
     def start_scan(self) -> bool:
@@ -459,6 +461,7 @@ def create_app(cfg: Config, scan_on_start: bool = True, diagnostics_runner=None,
     api_plans.register(app, state)
     api_target_images.register(app, state)
     api_timebudget.register(app, state)
+    api_stack.register(app, state)
     return app
 
 

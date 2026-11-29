@@ -1,0 +1,359 @@
+/* The section's heading (as the target page's other blocks), its title carrying how the stack is made. */
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.infoIcon {
+  margin-left: 8px;
+  color: var(--text-muted);
+  align-self: center;
+}
+
+/* The tooltip sits inside the heading: undo its uppercase and tracking. */
+.howTip {
+  display: block;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* Library › target: the stack preview. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--color-divider);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.chip:hover {
+  color: var(--color-text);
+  border-color: var(--text-muted);
+}
+
+.chipActive {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.palette {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-text) 22%, transparent);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.switch input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s ease;
+}
+
+.switch input:checked {
+  background: var(--color-accent);
+}
+
+.switch input:checked::before {
+  transform: translateX(12px);
+}
+
+.switch input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch input,
+  .switch input::before {
+    transition: none;
+  }
+}
+
+.frame {
+  position: relative;
+  padding: 6px;
+  margin-bottom: 10px;
+  background: #000;
+  min-height: 120px;
+}
+
+.frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: opacity 120ms ease-out;
+}
+
+.loading img {
+  opacity: 0.45;
+}
+
+.frameNote {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ccc;
+  font-size: 13px;
+}
+
+.caption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font: 400 11px/1.5 var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 18px;
+}
+
+/* The slider takes the full width; its label and value sit on the line above, so nothing beside it resizes it
+   while dragging. */
+.slider {
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+
+.sliderHead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 4px;
+}
+
+.slider input[type="range"] {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-divider);
+  font-size: 13.5px;
+}
+
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 400 11px/1 var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.progressBar {
+  display: inline-block;
+  width: 160px;
+  height: 6px;
+  background: var(--bar-track);
+}
+
+.progressBar > span {
+  display: block;
+  height: 6px;
+  background: var(--color-accent);
+  transition: width 300ms ease-out;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+  margin-top: 8px;
+}
+
+@media (max-width: 1000px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.table td {
+  white-space: nowrap;
+}
+
+.link {
+  font: 500 10px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.link:hover,
+.linkActive {
+  color: var(--color-accent-700);
+}
+
+.note {
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  max-width: 900px;
+}
+
+.actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.danger {
+  color: var(--status-bad);
+}
+
+/* Red night mode: the image follows the theme, like the Telescopius thumbnails. */
+:global([data-theme="night"]) .frame img {
+  filter: grayscale(1) brightness(0.55) sepia(1) saturate(5) hue-rotate(-35deg);
+}
+
+/* The zoomable image (StackViewer). */
+.viewport {
+  position: relative;
+  overflow: hidden;
+  min-height: 120px;
+  outline: none;
+}
+
+.viewport:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.viewport img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  user-select: none;
+}
+
+.viewportZoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+.viewportDragging {
+  cursor: grabbing;
+}
+
+/* Past two screen pixels per image pixel: the pixels themselves, not a blur. */
+.pixels {
+  image-rendering: pixelated;
+}
+
+.zoomBar {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ddd;
+  font-size: 11px;
+}
+
+.zoomBar button,
+.zoomBar a {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  color: inherit;
+  font: 500 10.5px/1 var(--font-mono);
+}
+
+.zoomBar button:hover:not(:disabled),
+.zoomBar a:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.zoomBar button:disabled {
+  opacity: 0.35;
+}
+
+.zoomBar .num {
+  min-width: 44px;
+  text-align: center;
+}
+
+.zoomHint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #eee;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+:global([data-theme="night"]) .zoomBar,
+:global([data-theme="night"]) .zoomHint {
+  color: var(--color-text);
+}

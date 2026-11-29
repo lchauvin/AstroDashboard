@@ -71,6 +71,19 @@ statements say what it costs or would give back: dithering every 3 frames instea
 that come with a filter change (filter offsets would save them), a late start. *Night after night* puts the same budget for
 the last 30 nights side by side, to see whether a change in NINA paid off (PLAN.md §4.5).
 
+**Stack preview** (Library → target → Stack preview): a quick integration of the target as it stands, built on a click, in the
+background: every kept light (nights left out and lights Diagnostics rejected stay out) has its bias pedestal taken off, is
+binned to fit 2000 px, divided by its night's flat, registered on the stars the framing check finds (flips and turned cameras
+included), and **normalised to its filter's reference image for light pollution**: its scale comes from its stars, and only the
+*difference* of gradient between it and the reference is fitted (a degree-2 surface on block medians of frame − scale ×
+reference), so a nebula filling the field cancels out and is never taken for a gradient. Outliers (satellites, planes, hot
+pixels) are rejected against the reference, and each light is weighted by its noise. The stack is kept per night and filter
+(`var/stacks`, ~8 MB per night and filter for the IMX585), so new nights are added and any set of nights is a sum: a slider
+stacks the nights up to a date, *without* shows the stack without one night, and each night's effect on the background noise is
+measured against what its weight promises. The views are each filter and the palettes they allow (SHO, with its green cast removed as by SCNR, HOO, RGB, LRGB), all on one crop so the slider never moves a star; the
+stack's own gradient is taken off for display only, and *Gradient removed* off shows it as stacked. Each filter has one display stretch, from its whole stack, used at every slider position, so more nights show less noise rather than a brighter picture; its white point comes from the nebula (stars wiped by a median), and an arcsinh curve keeps a bright core's detail. The image zooms (Ctrl + scroll or a trackpad pinch, double-click, the + − 1:1 buttons; once zoomed, the wheel alone and dragging) and keeps its zoom while the slider moves, showing the pixels themselves past 200 %. No darks, bilinear: a quick
+look, not WBPP (PLAN.md §3.4).
+
 ## Run
 
 Two services (registered in `project-dashboard.json`). `.\start.ps1` (or double-click `start.cmd`) starts both,
@@ -133,7 +146,7 @@ Organizer plans you approve are applied by `engine/astrodash/organizer/apply.py`
 Otherwise the engine only lists directories and reads FITS/XISF *headers* (plus the pixels of a
 few raw biases for the sky pedestal, of frames you preview, of lights for the framing check, and of the dark sets you
 add to a light-leak test, which may sit outside the data root). Its own files (header cache, thumbnails, sites, goals,
-settings, star positions, light-leak arrays in `var/leaks`, plan images in `var/plans`, target-page images in `var/targets`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
+settings, star positions, light-leak arrays in `var/leaks`, plan images in `var/plans`, target-page images in `var/targets`, stack previews in `var/stacks`) live in `var/`. `engine/tests/test_safety.py` fails if any module gains a
 file-mutating call outside the allow-list.
 
 ## Tests

@@ -61,6 +61,12 @@
   transform: translateY(-50%);
 }
 
+.tipWide > .tipBox {
+  left: 0;
+  transform: none;
+  max-width: min(440px, calc(100vw - 48px));
+}
+
 .tip:hover > .tipBox,
 .tip:focus-visible > .tipBox,
 .tip:focus-within > .tipBox {

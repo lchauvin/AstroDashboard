@@ -239,6 +239,68 @@ Library → **Organizer** (`/library/organizer`). The machinery follows §2.1, w
 
 **Not built:** a "quarantine this frame" action from Diagnostics, and offering `.Download` darks/biases to the calibration library. Both would be organizer plans. Neither is needed for the migration.
 
+
+### 3.4 Stack preview (2026-11-28)
+
+**Why.** Whether a target is done, whether OIII is worth ten more hours, whether last night's hazy data helps: none of it could be
+seen without an evening in WBPP. Library → target → **Stack preview** integrates the target as it stands, in the background, on a
+click (it reads every kept light once). `engine/astrodash/stack.py` computes, `api_stack.py` plans, runs and serves
+(`/api/stacks/{rev}`, `/build`, `/image.jpg`, `/analysis`, `DELETE`).
+
+**What goes in.** The kept lights of the nights not left out of the target: the Library's, minus what the night's Diagnostics
+rejected (your keep/reject decisions applied); one stack per mosaic panel. Each with its night's flats in its filter, or the
+nearest night's (said "borrowed").
+
+**Each light** (in a worker process): the bias pedestal off (raw biases at its settings, as Planning measures it); binned by a whole
+factor to fit 2000 px (2×2 for the IMX585: 1928×1090); divided by its night's master flat (pedestal off — at the flats' own
+settings, else the gain-ignoring readout's, as in your workflow — binned the same way, median, normalised); registered on one
+reference light of the revision with `framing.register` (stars detected once and kept in `frame_stars`, so the framing check
+benefits), and resampled bilinearly onto its grid. The reference light is the one with the most stars, astro-eval's score breaking
+ties (the lists stop at 150); it stays from build to build unless it leaves the stack.
+
+**Light pollution.** Every light is normalised to its filter's *reference image* as frame ≈ s · reference + P(x, y):
+- s from the stars: the median flux ratio of the reference's stars (5×5 aperture, local background from a square ring), the
+  brightest tenth left out (saturation). With fewer than 12 usable stars, s is fitted together with P on block medians, but only
+  when the reference shows structure beyond a smooth surface (an empty field cannot tell a scale from a sky level: s = 1).
+- P, a degree-2 polynomial, fitted robustly (three passes, tiles beyond 3 MADs dropped) to the 16-px block medians of
+  frame − s · reference. What the two share — the nebula, the galaxy — cancels in that difference, so only the *change* of gradient
+  is fitted: a field filled with nebula (the Pelican) loses nothing. NormalizeScaleGradient's idea, simplified.
+- The reference image is the median of 12 lights of the filter spread over its nights, each normalised the same way to the one with
+  the weakest gradient of its own (a plane on its block medians); under half of them covering a pixel leaves it out.
+- The stack's own gradient is then the reference's, the least of all. It is taken off **for display only** by a degree-2 surface fitted
+  to the darkest 40 % of 32-px blocks (three passes); *Gradient removed* off shows the stack as it is, and the view says how much
+  was taken off (% of the sky). In a field filled with nebula that surface can take some of the nebula's large scale: the switch is
+  there to check.
+
+**Rejection and weights.** A pixel is rejected where it leaves the reference by more than 3 × √(σ² + σ_ref² + (0.3 × signal)²):
+seeing changes star cores by tens of %, which is not an outlier; satellites, planes, hot pixels and cosmic rays are. Weights are
+(unit / σ_n)², σ_n the light's per-pixel noise (neighbour differences, before resampling) divided by s, `unit` the reference lights'
+typical: hazy, moonlit or low lights count for less.
+
+**Night by night.** The stack is kept as one partial per night and filter in `var/stacks/<hash>/<panel>/`: the weighted mean less
+the reference's sky level and the weight, both float16 (precise where the noise matters: near the sky), ~8 MB at 1928×1090. A night
+whose lights or flat changed (its signature) is stacked again, new nights are added, nights left out are dropped with their files;
+a filter whose reference image is missing is stacked again whole; *Rebuild* starts over. Master flats exist only during a build.
+So any set of nights is a sum: the slider stacks the nights up to a date, *without* leaves one out, and the analysis measures, per
+filter, the background noise (neighbour differences in the darker half of the reference, inside the crop) as nights add up against √t
+from the first night, and each night's effect on it against what its weight promises (≥ half of it: helps; noise higher with it:
+hurts). **One crop for every view**: the part that each set of nights the slider can show (the first night, the first two, …, all)
+covers well, in every filter, so the slider, *without* and the filters never move a star (a crop following the nights shown moved
+NGC 281 R2's stars by 1–12 px from one slider position to the next, which read as misregistration; the partials themselves line up to
+0.1–0.2 px within and across filters). **One stretch per filter**, from its whole stack, at every slider position and without every night: a deeper stack then shows less noise and more faint detail, not a brighter picture (an auto-STF per view stretched harder as the noise fell, and burnt NGC 281's Hα core from the third night on). The curve is arcsinh, not STF's midtones: black point at the sky less 2.8 MAD (as STF), white point from the nebula, not the stars (the 99.95th percentile of the image with its stars wiped by a 5-px median on every other pixel, taken 1.5 times above the sky; at least 30 σ above it, at most the stars' 99.995th percentile), the sky at 0.15. On NGC 281 R2's Hα (sky 77 ± 0.7 ADU, nebula peaking ~85 ADU above it, stars ~3700) the nebula's brightest fifth spreads over 0.73–0.89 of the display, where STF squeezed it into 0.88–0.94. Views: each filter, SHO, HOO, RGB, LRGB (each channel its own stretch; LRGB scales RGB to L's
+lightness; SHO has its green cast taken out like PixInsight's SCNR, Average Neutral at full strength with the lightness kept: green
+capped at the mean of red and blue, then each pixel scaled back to its luminance, the cap again where that clipped). The page's viewer (`StackViewer.tsx`) zooms at the pointer (Ctrl + wheel or a pinch, double-click, buttons, keys; the wheel alone once zoomed, so the page still scrolls at fit) up to 12×, pans by dragging, keeps its zoom and position across a new image (slider, view, gradient switch), reads its zoom in screen pixels per image pixel (the page's CSS zoom and the display's ratio counted) and shows the pixels themselves past 200 %. Rendered JPEGs are
+kept in memory; the image address carries the build's stamp and a drawing version (`RENDER_VERSION`, bumped when a view is drawn
+differently), since the browser keeps a view for a day: SCNR alone left the view the page opens on green until reloaded under a new address.
+
+**On the real library (2026-11-28, read-only, on a copy of the dashboard database):** IC 5070 (101 lights, 2 nights, Hα OIII SII):
+25 s, every light registered, ~0.2 % of pixels rejected, 67 MB. Its OIII and SII second nights lowered the noise by 38.5 % and 41.5 %
+against 38.1 % and 40.9 % from their weights. M 31 panel 1 (412 lights, 7 nights, L R G B Hα): 90 s, all registered, its HDR flats
+leaving slightly bright corners.
+
+**Not built:** darks and cosmetic correction, drizzle, colour calibration, a per-region SNR map, and building automatically after a scan
+(it is minutes of disk reading and hundreds of MB per target: on a click only).
+
 ---
 
 ## 4. Section 2 — Diagnostics

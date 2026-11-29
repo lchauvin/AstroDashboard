@@ -602,6 +602,18 @@
   stroke-width: 2;
 }
 
+/* A marked point (LineChart `marks`): a ring in the series' colour and a dashed guide to the axis. */
+.markRing {
+  fill: var(--color-bg);
+  stroke-width: 2.5;
+}
+
+.markLine {
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+
 .legend {
   display: flex;
   gap: 16px;

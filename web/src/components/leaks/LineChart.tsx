@@ -16,6 +16,8 @@ type Props = {
   ariaLabel: string;
   /** Extra tooltip line for a series at a point index. */
   extra?: (key: string, i: number) => string | null;
+  /** Points to mark (a ring and a dashed guide down to the axis), e.g. where a slider stands on each series. */
+  marks?: { key: string; index: number }[];
 };
 
 const PAD = { l: 56, r: 14, t: 12, b: 24 };
@@ -27,7 +29,7 @@ function niceStep(span: number, target: number): number {
 }
 
 /** One y-axis shared by every series; crosshair + tooltip at the nearest x. */
-export function LineChart({ series, xLabel, xTicks, unit, digits = 2, height = 200, ariaLabel, extra }: Props) {
+export function LineChart({ series, xLabel, xTicks, unit, digits = 2, height = 200, ariaLabel, extra, marks }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(560);
   const [px, setPx] = useState<number | null>(null);
@@ -129,6 +131,18 @@ export function LineChart({ series, xLabel, xTicks, unit, digits = 2, height = 2
         {series.map((s) => (
           <path key={s.key} d={path(s)} className={styles.line} stroke={s.color} strokeDasharray={s.dashed ? "5 4" : undefined} />
         ))}
+        {(marks ?? []).map(({ key, index }) => {
+          const s = series.find((x) => x.key === key);
+          if (!s || index < 0 || index >= s.x.length || !Number.isFinite(s.y[index])) return null;
+          const mx = sx(s.x[index]);
+          const my = sy(s.y[index]);
+          return (
+            <g key={`mark-${key}`}>
+              <line className={styles.markLine} x1={mx} x2={mx} y1={my} y2={PAD.t + ih} stroke={s.color} />
+              <circle cx={mx} cy={my} r={6} className={styles.markRing} stroke={s.color} />
+            </g>
+          );
+        })}
         {hx != null ? <line className={styles.crosshair} x1={hx} x2={hx} y1={PAD.t} y2={PAD.t + ih} /> : null}
         {hits.map(({ s, i }) => (
           <circle key={s.key} cx={sx(s.x[i])} cy={sy(s.y[i])} r={4} fill={s.color} className={styles.dot} />

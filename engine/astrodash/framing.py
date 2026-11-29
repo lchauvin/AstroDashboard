@@ -66,8 +66,6 @@ class Stars:
 
 
 def detect(path: Path) -> Stars:
-    import sep
-
     from .headers import read_header
     from .preview import _load
 
@@ -76,6 +74,13 @@ def detect(path: Path) -> Stars:
         xbin = int(read_header(path).get("XBINNING") or 1)
     except Exception:  # noqa: BLE001 — the pixels were readable; assume unbinned
         xbin = 1
+    return detect_image(img, xbin)
+
+
+def detect_image(img: np.ndarray, xbin: int = 1) -> Stars:
+    """The brightest stars of a frame already in memory (`xbin`: the camera's binning)."""
+    import sep
+
     h, w = (img.shape[0] // BIN) * BIN, (img.shape[1] // BIN) * BIN
     small = np.ascontiguousarray(img[:h, :w].reshape(h // BIN, BIN, w // BIN, BIN).mean(axis=(1, 3)), dtype=np.float32)
     small = np.nan_to_num(small, nan=float(np.nanmedian(small)))

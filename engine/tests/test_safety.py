@@ -36,6 +36,9 @@ WRITE_ALLOWED = {
     ("api_target_images.py", "tmp.write_bytes(data)"),
     ("api_target_images.py", "tmp.replace(out)"),
     ("api_target_images.py", "target_img.unlink(missing_ok=True)"),
+    # var/stacks only: a stack preview's own files (api_stack._remove_files checks the names), its folder once empty
+    ("api_stack.py", "stack_file.unlink(missing_ok=True)"),
+    ("api_stack.py", "stack_dir.rmdir()"),
     # var/horizon-scans only: a scan's tiles and frames (horizon_scan.delete_files checks the id and file names)
     ("horizon_scan.py", "scan_file.unlink(missing_ok=True)"),
     ("horizon_scan.py", "scan_dir.rmdir()"),

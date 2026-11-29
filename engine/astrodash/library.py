@@ -106,10 +106,14 @@ class Library:
         self.library_frames = [f for f in frames if f.area == "library"]
         # Every light shot, kept or set aside, by the night in its header, all targets (Diagnostics › Time).
         self.night_lights: dict[str, list[Frame]] = defaultdict(list)
+        # A night's flats: (target folder, session folder, filter) → frames (stack preview).
+        self.session_flats: dict[tuple[str, str, str | None], list[Frame]] = defaultdict(list)
         for f in frames:
             if (f.kind == "LIGHT" and f.area in ("session", "quarantine") and f.night
                     and f.status in ("ok", "rejected", "quarantined")):
                 self.night_lights[f.night.isoformat()].append(f)
+            elif f.kind == "FLAT" and f.area == "session" and f.status == "ok" and f.target_folder and f.session_folder:
+                self.session_flats[(f.target_folder, f.session_folder, f.filter)].append(f)
 
         self.darks = DarkLibrary(
             [f for f in frames if f.area == "library"],

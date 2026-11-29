@@ -6,6 +6,7 @@ import { Checklist } from "@/components/Checklist";
 import { EngineNotice } from "@/components/EngineNotice";
 import { FilterIntegration } from "@/components/FilterIntegration";
 import { SessionMatrix } from "@/components/SessionMatrix";
+import { StackPreview } from "@/components/StackPreview";
 import { TargetImages } from "@/components/TargetImages";
 import { TelescopiusCard } from "@/components/TelescopiusCard";
 import type { GalleryImage } from "@/components/ImageGallery";
@@ -193,6 +194,13 @@ export default async function TargetPage({ params }: { params: Promise<{ rev: st
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {lights.length ? (
+        <section className={styles.block}>
+          {/* Its heading is drawn by the component: the title's tooltip says how this stack was made. */}
+          <StackPreview revId={rev.id} panels={rev.panels} />
         </section>
       ) : null}
 
