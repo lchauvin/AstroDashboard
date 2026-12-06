@@ -8,7 +8,9 @@ Conventions
   Not flipped, an image with north up has east on the left (the sky as seen); `flipped` mirrors that.
 * The horizon is a profile over fixed azimuth bins (`BinProfile`), the same bins for every frame of a scan. In each
   bin a frame's star density is compared, cell by cell from the top down, with the reference density (stars/deg² at
-  the reference altitude, scaled for airmass): the sky ends at the top of the highest pair of starless cells.
+  the reference altitude, scaled for airmass, and down to the frame's own sky's when that is sparser): the sky ends
+  at the top of the highest pair of starless cells with no more sky than starless cells below. Stars are counted
+  over a window around the bin wide enough on the sky (azimuth × cos alt) for an empty cell to mean something.
   Fewer stars than the sky's but not none (a light dome, haze) stays sky with low confidence.
 """
 
@@ -24,7 +26,11 @@ D2R = math.pi / 180.0
 
 SKY_RATIO = 0.3          # density ≥ this × expected: sky
 BLOCK_RATIO = 0.08       # below this × expected: no stars, obstructed; in between: sky, low confidence
-MIN_EXPECTED = 4.0       # stars expected per cell (cells grow until they hold this many)
+MIN_EXPECTED = 6.0       # stars expected per cell (cells grow until they hold this many): P(0 | sky) ≈ 0.25 %
+MIN_CELL_DEG = 0.3       # the counting window is widened until cells this tall can hold MIN_EXPECTED stars …
+WINDOW_MAX_FRAC = 0.5    # … but no wider than this fraction of the frame's width
+LOCAL_BAND = 0.3         # the top of a frame (this fraction of it, by altitude) gives its own sky's star density
+LOCAL_MIN = 0.2          # the frame's sky may have down to this × the reference's stars (galactic latitude)
 EXTINCTION = 0.1         # log10 of star counts lost per unit of airmass (≈ k 0.3 mag × slope 0.35)
 GRID_X, GRID_Y = 64, 48  # pixels sampled per frame to map its footprint
 
@@ -349,6 +355,22 @@ class BinProfile:
         return out
 
 
+def _local_scale(galt: np.ndarray, cell_area: float, star_alt: np.ndarray, ref_density: float, ref_alt: float
+                 ) -> float:
+    """How many of the reference's stars this frame's own sky shows (≤ 1): the reference is overhead, the frame may
+    look at a sparser part of the sky (high galactic latitude), which must not read as an obstruction. Measured in
+    the top of the frame (fewer than LOCAL_MIN × expected there: obstructed or cloud, the reference stands)."""
+    if not len(galt):
+        return 1.0
+    cut = float(np.quantile(galt, 1.0 - LOCAL_BAND))
+    area = float((galt >= cut).sum()) * cell_area
+    exp = float(np.mean(expected_density(ref_density, ref_alt, galt[galt >= cut]))) * area
+    if exp < 4 * MIN_EXPECTED:
+        return 1.0
+    r = float((star_alt >= cut).sum()) / exp
+    return 1.0 if r < LOCAL_MIN else float(min(1.0, r))
+
+
 def analyse(prof: BinProfile, fr: Frame, det: Detection, jd: float, lat: float, lon: float,
             ref_density: float, ref_alt: float, sky_ratio: float = SKY_RATIO, block_ratio: float = BLOCK_RATIO,
             ) -> list[dict[str, Any]]:
@@ -366,6 +388,7 @@ def analyse(prof: BinProfile, fr: Frame, det: Detection, jd: float, lat: float, 
     lo_az, hi_az = float(gaz.min()), float(gaz.max())
     centre_alt = float(radec_to_altaz(fr.ra, fr.dec, jd, lat, lon)[0])
     frame_h = alt_span(fr, jd, lat, lon)
+    ref_density = ref_density * _local_scale(galt, cell_area, star_alt, ref_density, ref_alt)
     seen: list[dict[str, Any]] = []
     for i in prof.indices_between(lo_az, hi_az):
         c = prof.center(i)
@@ -377,17 +400,24 @@ def analyse(prof: BinProfile, fr: Frame, det: Detection, jd: float, lat: float, 
         top, bottom = float(galt[in_bin].max()), float(galt[in_bin].min())
         if top - bottom < 0.45 * frame_h:
             continue    # a corner of the (rotated) frame: too little of the bin to judge
-        width = min(prof.res, hi_az - lo_az)
         mid = (top + bottom) / 2
         rho = float(expected_density(ref_density, ref_alt, mid))
+        cos_alt = max(math.cos(mid * D2R), 0.05)
+        # Stars are counted over a window at least wide enough (on the sky: azimuth × cos alt) for cells of
+        # MIN_CELL_DEG to expect MIN_EXPECTED stars; a bin alone is too narrow near the zenith or in a sparse field,
+        # and zero stars in a cell then means nothing. Within the frame's usable width.
+        win = max(half, MIN_EXPECTED / max(rho * max(prof.tol, MIN_CELL_DEG), 1e-6) / cos_alt / 2)
+        win = min(win, max(half, (hi_az - lo_az) * WINDOW_MAX_FRAC / 2))
+        in_win = np.abs(gaz - c) <= win
+        width = float(in_win.sum()) * cell_area / max(top - bottom, 1e-6)   # sky degrees across the window
         # Cells tall enough to expect MIN_EXPECTED stars of the sky (at least 2 per half frame, else one cell: the
         # bin can then only be said all sky or all obstructed).
         cell_h = max(prof.tol, MIN_EXPECTED / max(rho * width, 1e-6))
         n = min(12, max(2, int((top - bottom) / cell_h))) if rho * width * (top - bottom) / 2 >= 2 else 1
         edges = np.linspace(top, bottom, n + 1)
-        stars_in = np.abs(star_az - c) <= half if len(star_az) else np.zeros(0, dtype=bool)
+        stars_in = np.abs(star_az - c) <= win if len(star_az) else np.zeros(0, dtype=bool)
         sa = star_alt[stars_in] if len(star_az) else np.zeros(0)
-        ga = galt[in_bin]
+        ga = galt[in_win]
         cells = []
         for k in range(n):
             hi, lo = edges[k], edges[k + 1]
@@ -404,8 +434,10 @@ def analyse(prof: BinProfile, fr: Frame, det: Detection, jd: float, lat: float, 
         b.seen = True
         if b.status in ("cloud", "moon", "nogo"):
             b.status = "pending"
-        # The sky ends at the top of the first pair of starless cells (one alone is chance, or a single cell left).
-        edge_k = next((k for k in range(len(cls) - 1) if cls[k] == "blocked" and cls[k + 1] == "blocked"), None)
+        # The sky ends at the top of the first pair of starless cells (one alone is chance, or a single cell left)
+        # that the obstruction goes on below: more sky than starless cells under the pair is chance too (few stars).
+        edge_k = next((k for k in range(len(cls) - 1) if cls[k] == "blocked" and cls[k + 1] == "blocked"
+                       and cls[k + 2:].count("sky") <= cls[k + 2:].count("blocked")), None)
         if edge_k is None and len(cls) == 1 and cls[0] == "blocked":
             edge_k = 0
         edge = None

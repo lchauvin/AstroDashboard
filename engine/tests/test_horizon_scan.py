@@ -173,6 +173,67 @@ def test_reprojection_lands_where_the_sky_is():
         assert abs(hg.wrap180(c_az - az)) < 2 / 200 and abs(c_alt - 30) < 2 / 200
 
 
+def _random_stars(fr, density, rng, below_alt=None, jd=None):
+    """A detection of uniformly scattered stars (`density` per deg² of the frame), none below `below_alt`."""
+    n = rng.poisson(density * fr.fov[0] * fr.fov[1])
+    xy = np.column_stack([rng.uniform(0, fr.w, n), rng.uniform(0, fr.h, n)])
+    if below_alt is not None:
+        alt, _ = hg.radec_to_altaz(*fr.pixel_to_radec(xy[:, 0], xy[:, 1]), jd, LAT, LON)
+        xy = xy[alt >= below_alt]
+    return hg.Detection(xy, 0.0, fr.w, fr.h)
+
+
+# The rig of the scans that found obstructions in a clear sky: RedCat 51 + miniCam8M (2.56° × 1.45°, 0.25° bins),
+# 3 s frames (≈ 58 stars/deg²), turned 30°, ceiling 80°.
+REDCAT = dict(scale=0.0026, w=986, h=557, pa=330.0, res=0.25)
+
+
+@pytest.mark.parametrize("alt", [80.0, 60.0, 25.0])
+def test_a_clear_sky_has_no_edges(alt):
+    """Pure sky, at the ceiling (bins only 0.04° of sky wide there) or low: no bin may find an obstruction."""
+    jd = hg.julian_day(NIGHT)
+    rng = np.random.default_rng(3)
+    r = REDCAT
+    false = 0
+    for az in np.arange(0.0, 360.0, 20.0):
+        fr = hg.frame_at(alt, az, jd, LAT, LON, r["pa"], r["scale"], r["w"], r["h"])
+        prof = hg.BinProfile(az - 3, az + 3, r["res"], 10, 80, r["res"])
+        rho = float(hg.expected_density(58.0, 80.0, alt))
+        hg.analyse(prof, fr, _random_stars(fr, rho, rng), jd, LAT, LON, 58.0, 80.0)
+        false += sum(1 for b in prof.bins if b.seen and (b.edge is not None or b.lb > 0))
+    assert false == 0
+
+
+def test_a_sparse_field_is_not_an_obstruction():
+    """Low in the south the sky may show a third of the stars of the Milky Way overhead: still sky."""
+    jd = hg.julian_day(NIGHT)
+    rng = np.random.default_rng(5)
+    r = REDCAT
+    false = 0
+    for az in np.arange(120.0, 240.0, 10.0):
+        fr = hg.frame_at(25.0, az, jd, LAT, LON, r["pa"], r["scale"], r["w"], r["h"])
+        prof = hg.BinProfile(az - 3, az + 3, r["res"], 10, 80, r["res"])
+        rho = 0.35 * float(hg.expected_density(58.0, 80.0, 25.0))
+        hg.analyse(prof, fr, _random_stars(fr, rho, rng), jd, LAT, LON, 58.0, 80.0)
+        false += sum(1 for b in prof.bins if b.seen and (b.edge is not None or b.lb > 0))
+    assert false == 0
+
+
+def test_a_real_edge_is_still_found_with_few_stars():
+    """The same sparse rig, a roof at 20.5° across a frame centred at 20°: found within 0.5° (a bin at the frame's
+    side may stay unknown, none may be wrong)."""
+    jd = hg.julian_day(NIGHT)
+    rng = np.random.default_rng(7)
+    r = REDCAT
+    fr = hg.frame_at(20.0, 150.0, jd, LAT, LON, r["pa"], r["scale"], r["w"], r["h"])
+    prof = hg.BinProfile(149, 151, r["res"], 10, 80, r["res"])
+    rho = float(hg.expected_density(58.0, 80.0, 20.0))
+    hg.analyse(prof, fr, _random_stars(fr, rho, rng, below_alt=20.5, jd=jd), jd, LAT, LON, 58.0, 80.0)
+    seen = [b for b in prof.bins if b.seen]
+    found = [b.edge for b in seen if b.edge is not None]
+    assert len(found) >= len(seen) - 2 and all(abs(e - 20.5) < 0.5 for e in found), [b.edge for b in seen]
+
+
 def test_light_dome_is_not_an_obstruction():
     jd = hg.julian_day(NIGHT)
     scene = SkyScene()
@@ -265,6 +326,86 @@ def test_cancel_returns_the_mount(tmp_path):
     asyncio.run(go())
     assert job.state["phase"] == "cancelled"
     assert "slew_stop" in nina.calls and nina.calls[-1] == ("slew", 10.0, 40.0)
+
+
+class FlakyNina(FakeNina):
+    """NINA's camera answering "Unknown error" for the captures numbered in `fail` (0-based)."""
+
+    def __init__(self, fail=(), **kw):
+        super().__init__(**kw)
+        self.fail = set(fail)
+        self.captures = 0
+
+    async def capture(self, duration, gain=None, solve=False, scale=0.25, timeout=None):
+        k = self.captures
+        self.captures += 1
+        if k in self.fail:
+            raise NinaError("/equipment/camera/capture: Unknown error")
+        return await super().capture(duration, gain, solve, scale, timeout)
+
+
+def test_a_failed_capture_is_tried_again(tmp_path):
+    nina = FlakyNina(fail={4, 9, 10})
+    job = _run(_job(nina, tmp_path), azFrom=100.0, azTo=130.0)
+    assert job.state["phase"] == "done", job.state
+    assert sum("trying again" in n for n in job.state["notes"]) == 3
+
+
+def _resume(job, scan=None, site=SITE):
+    async def go():
+        job.resume(scan or job.scan, site)
+        await job.task
+        return job
+    return asyncio.run(go())
+
+
+def test_a_failed_scan_resumes_where_it_stopped(tmp_path):
+    """NINA fails for good after a while; resumed, the scan goes on in the same record and finds the trees."""
+    nina = FlakyNina(fail=set(range(14, 40)))
+    job = _job(nina, tmp_path)
+    _run(job, azFrom=90.0, azTo=170.0)
+    assert job.state["phase"] == "failed" and "Unknown error" in job.state["error"]
+    sc = job.scan
+    assert hs_mod.resumable(sc) and hs_mod.scan_summary(sc)["resumable"]
+    assert "resume" not in hs_mod.public(sc) and hs_mod.public(sc)["resumable"]
+    stopped_at, frames_before = sc["resume"]["az"], len(sc["frames"])
+    nina.fail = set()
+    _resume(job)
+    assert job.state["phase"] == "done", job.state
+    sc = job.scan
+    assert sc["id"] and len(sc["resumed"]) == 1 and not hs_mod.resumable(sc) and "resume" not in sc
+    # Frames numbered on from where they stopped, none redone from the start of the range.
+    ns = [f["n"] for f in sc["frames"]]
+    assert ns == list(range(len(ns))) and len(ns) > frames_before
+    later = [f["az"] for f in sc["frames"][frames_before:] if not f["reference"]]
+    assert min(later) >= stopped_at - 5
+    errs = _profile_error(job, 95, 165)
+    assert errs and np.median(errs) < 0.6 and np.percentile(errs, 90) < 1.5, sorted(errs)[-10:]
+    assert all(alt >= 10 - 1e-6 for alt, _ in job.slews)
+
+
+def test_a_scan_saved_without_a_snapshot_resumes_too(tmp_path):
+    """Scans saved before resuming existed: the snapshot is rebuilt from the profile and the last frame."""
+    nina = FlakyNina(fail=set(range(14, 40)))
+    job = _job(nina, tmp_path)
+    _run(job, azFrom=90.0, azTo=170.0)
+    old = {k: v for k, v in job.scan.items() if k != "resume"}
+    assert hs_mod.resumable(old)
+    nina.fail = set()
+    _resume(job, old)
+    assert job.state["phase"] == "done", job.state
+    errs = _profile_error(job, 95, 165)
+    assert errs and np.median(errs) < 0.6 and np.percentile(errs, 90) < 1.5, sorted(errs)[-10:]
+
+
+def test_resume_refusals(tmp_path):
+    job = _run(_job(FakeNina(), tmp_path), azFrom=100.0, azTo=110.0)
+    assert job.state["phase"] == "done"
+    with pytest.raises(HorizonScanRefused, match="can't be resumed"):
+        job.resume(job.scan, SITE)
+    failed = {**job.scan, "status": "failed", "resume": {"bins": [{"lb": -5.0, "ub": 90.0}], "az": 105.0, "doneAz": 5.0}}
+    with pytest.raises(HorizonScanRefused, match="another site"):
+        job.resume(failed, {**SITE, "id": "elsewhere"})
 
 
 def test_unsolvable_reference_fails_cleanly(tmp_path):

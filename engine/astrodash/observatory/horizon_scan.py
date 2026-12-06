@@ -11,7 +11,9 @@ pixel scale and the mount's pointing error, applied to every later slew. On a Ge
 turn on the other side of the pier, which the mount reports after every slew.
 
 Refused while a sequence runs, with the sun up, a Center on it under way, the mount parked or elsewhere than the
-site. Never commanded: a pointing below the floor or in a no-go zone (`_safe`, checked before every slew).
+site. A failed, cancelled or interrupted scan resumes (`resume`) where it stopped: its record keeps the profile's
+bins and the column under way; the plate solve and the reference are made again (the sky and the mount moved).
+A capture NINA fails is tried again (`CAPTURE_RETRIES`) before the scan gives up. Never commanded: a pointing below the floor or in a no-go zone (`_safe`, checked before every slew).
 PHD2 is stopped if it guides. At the end, finished, failed or cancelled, the filter is put back and the mount
 slewed back where it was. Every frame is reprojected into an az × alt panorama tile for the page.
 """
@@ -55,6 +57,10 @@ DOWNLOAD_PX = 1000          # frames are fetched about this wide (NINA resizes t
 SITE_RADIUS_KM = 5.0
 SECONDS_PER_FRAME = 7.0     # slew + download + analysis, on top of the exposure (the estimate)
 MAX_TILES_PER_POLL = 60
+CAPTURE_RETRIES = 2         # a capture NINA fails ("Unknown error") is tried this many more times …
+CAPTURE_RETRY_S = 5.0       # … after this pause
+RESUMABLE = ("failed", "cancelled", "interrupted")
+PRIVATE = ("frames", "resume")  # not sent with the scan's record to the page (frames go as tiles, resume is internal)
 
 
 class HorizonScanRefused(RuntimeError):
@@ -137,6 +143,7 @@ class HorizonScanJob:
         self.prof: hg.BinProfile | None = None
         self._cancel = False
         self.slews: list[tuple[float, float]] = []    # (alt, az) of every pointing commanded, for the tests
+        self._cursor: dict[str, Any] = {}               # the column under way: where a resume starts
 
     # ------------------------------------------------------------------ public
 
@@ -158,10 +165,11 @@ class HorizonScanJob:
             out["frames"] = tiles
             out["rev"] = sc["rev"]
             if sc["rev"] != rev:
-                out["scan"] = {k: v for k, v in sc.items() if k != "frames"}
+                out["scan"] = public(sc)
         return out
 
-    def start(self, site: dict, params: dict, rig: dict | None = None) -> dict:
+    def _preflight(self, site: dict, params: dict) -> tuple[float, float, float, list[dict]]:
+        """What every start (or resume) checks: (lat, lon, floor, no-go zones). Raises HorizonScanRefused."""
         obs = self.obs
         if self.busy:
             raise HorizonScanRefused("A horizon scan is already under way.")
@@ -196,21 +204,54 @@ class HorizonScanJob:
         floor = max(float(params["floor"]), float(limits.get("floor") or 0))
         if floor >= float(params["ceiling"]) - 2:
             raise HorizonScanRefused("The ceiling must be at least 2° above the floor (and the site's scan floor).")
-        opt = optics(camera, None, rig)  # completed with NINA's profile when the scan starts
-        self._cancel = False
         zones = [{"azFrom": float(z["azFrom"]), "azTo": float(z["azTo"])} for z in
                  [*(limits.get("noGo") or []), *(params.get("noGo") or [])]]
+        return lat, lon, floor, zones
+
+    def start(self, site: dict, params: dict, rig: dict | None = None) -> dict:
+        lat, lon, floor, zones = self._preflight(site, params)
+        opt = optics(self.obs.equipment.get("camera") or {}, None, rig)  # completed with NINA's profile when the scan starts
         p = {**params, "floor": floor, "noGo": zones}
         sid = uuid.uuid4().hex[:12]
         self.scan = {"id": sid, "siteId": site["id"], "siteName": site.get("name"), "params": p, "started": self._clock(),
                      "finished": None, "lat": lat, "lon": lon, "frames": [], "profile": [], "rev": 0, "edits": [],
                      "ppd": None, "altRange": None, "optics": opt, "orientation": None, "status": "running",
                      "partial": (float(p["azTo"]) - float(p["azFrom"])) % 360.0 != 0.0}
-        self.state = {"phase": "starting", "message": "Starting…", "scanId": sid, "siteId": site["id"],
-                      "started": self._clock(), "finished": None, "error": None, "framesDone": 0,
-                      "framesEstimate": None, "pointing": None, "notes": []}
+        return self._launch(None)
+
+    def resume(self, scan: dict, site: dict) -> dict:
+        """Go on with a failed, cancelled or interrupted scan of `site` from the column it stopped in, in the same
+        record (its frames, profile and corrections kept). The site's limits as they are now apply."""
+        snap = snapshot_of(scan) if scan.get("status") in RESUMABLE else None
+        if snap is None:
+            raise HorizonScanRefused("This scan can't be resumed (finished, or stopped before its first frames): "
+                                     "start a new one.")
+        if scan.get("siteId") != site["id"]:
+            raise HorizonScanRefused("This scan is of another site.")
+        old = scan["params"]
+        lat, lon, floor, zones = self._preflight(site, {**old, "noGo": []})
+        if _km(lat, lon, float(scan["lat"]), float(scan["lon"])) > SITE_RADIUS_KM:
+            raise HorizonScanRefused("The mount is set up elsewhere than where this scan was made.")
+        seen = {(z["azFrom"], z["azTo"]) for z in zones}
+        zones += [z for z in old.get("noGo") or [] if (float(z["azFrom"]), float(z["azTo"])) not in seen]
+        sc = copy.deepcopy(scan)
+        sc["params"] = {**old, "floor": max(floor, float(old["floor"])), "noGo": zones}
+        sc.update(status="running", finished=None, lat=lat, lon=lon)
+        sc.setdefault("resumed", []).append(self._clock())
+        self.scan = sc
+        return self._launch(snap)
+
+    def _launch(self, resume: dict | None) -> dict:
+        sc = self.scan
+        assert sc is not None
+        self._cancel = False
+        self.prof = None   # the last scan's: never snapshotted into this one
+        self._cursor = {}  # set once the scan proper is under way (until then the record's own `resume` stands)
+        self.state = {"phase": "starting", "message": "Resuming…" if resume else "Starting…", "scanId": sc["id"],
+                      "siteId": sc["siteId"], "started": self._clock(), "finished": None, "error": None,
+                      "framesDone": len(sc["frames"]), "framesEstimate": None, "pointing": None, "notes": []}
         try:
-            self.task = asyncio.create_task(self._run(), name="obs-horizon-scan")
+            self.task = asyncio.create_task(self._run(resume), name="obs-horizon-scan")
         except RuntimeError:   # no event loop (called from a thread): nothing started
             self.state, self.scan = None, None
             raise
@@ -249,19 +290,31 @@ class HorizonScanJob:
     def _save(self) -> None:
         sc = self.scan
         store = getattr(self.obs, "store", None)
-        if sc is None or store is None or not hasattr(store, "save_horizon_scan"):
+        if sc is None:
+            return
+        if self.prof is not None and self._cursor and sc.get("status") != "done":
+            sc["resume"] = self._snapshot()
+        elif sc.get("status") == "done":
+            sc.pop("resume", None)
+        if store is None or not hasattr(store, "save_horizon_scan"):
             return
         try:
             store.save_horizon_scan(sc["id"], sc["siteId"], sc)
         except Exception:  # noqa: BLE001 — the scan goes on; the page still has it in memory
             log.exception("horizon scan: could not save")
 
+    def _snapshot(self) -> dict[str, Any]:
+        """What `resume` needs: the bins as they are, and the column under way (redone: it may be unfinished)."""
+        assert self.prof is not None
+        return {"bins": [vars(b).copy() for b in self.prof.bins], **self._cursor, "offset": list(self.offset),
+                "exposure": self.exposure}
+
     def _publish_profile(self) -> None:
         assert self.scan is not None and self.prof is not None
         self.scan["profile"] = self.prof.as_list()
         self.scan["rev"] += 1
 
-    async def _run(self) -> None:
+    async def _run(self, resume: dict | None = None) -> None:
         nina = self.obs.nina
         assert nina is not None and self.scan is not None and self.state is not None
         sc, p = self.scan, self.scan["params"]
@@ -292,7 +345,7 @@ class HorizonScanJob:
             if phd2 is not None and getattr(phd2, "connected", False) and phd2.state.app_state in ("Guiding", "Looping", "Calibrating"):
                 await phd2.stop()
                 self._note("PHD2 was stopped (it was guiding).")
-            await self._scan()
+            await self._scan(resume)
             self._phase("returning", "Slewing back where the mount was…")
             sc["status"] = "done"
         except _Cancelled:
@@ -352,7 +405,8 @@ class HorizonScanJob:
 
     # ------------------------------------------------------------------ the scan proper
 
-    async def _scan(self) -> None:
+    async def _scan(self, resume: dict | None = None) -> None:
+        """The columns from `az_from`, or from where `resume` (a snapshot, `_snapshot`) left off."""
         assert self.scan is not None and self.state is not None
         sc, p, opt = self.scan, self.scan["params"], self.scan["optics"]
         lat, lon = sc["lat"], sc["lon"]
@@ -365,15 +419,21 @@ class HorizonScanJob:
         self.gain = p.get("gain")
         fov = opt["fov"]
         res = round(max(0.1, min(2.0, min(fov) / 6)) * 20) / 20 or 0.1
+        if resume and sc.get("res"):
+            res = float(sc["res"])          # the bins kept are of this width
         tol = max(0.1, res)
         self.prof = hg.BinProfile(az_from, az_from + rng, res, floor, ceiling, tol)
-        pad = max(fov) * 0.75
-        sc["altRange"] = [round(floor - pad - 1, 2), round(ceiling + pad + 1, 2)]
-        sc["ppd"] = float(max(10, min(200, round(240 / max(min(fov), 1e-3)))))
+        if resume:
+            bins = [hg.Bin(**b) for b in resume["bins"]]
+            if len(bins) != len(self.prof.bins):
+                raise RuntimeError("The scan's saved profile doesn't match its range: start a new scan.")
+            self.prof.bins = bins
+        if not (resume and sc.get("ppd") and sc.get("altRange")):   # resumed: the panorama's tiles stay where they are
+            pad = max(fov) * 0.75
+            sc["altRange"] = [round(floor - pad - 1, 2), round(ceiling + pad + 1, 2)]
+            sc["ppd"] = float(max(10, min(200, round(240 / max(min(fov), 1e-3)))))
         sc["res"] = res
-        est = estimate({**p, "azTo": az_from + rng, "azFrom": az_from}, fov)
-        self.state["framesEstimate"] = est["frames"]
-        self.pa: float | None = p.get("cameraAngle")
+        self.pa: float | None = p.get("cameraAngle")   # resumed too: solved again (the camera may have been turned)
         self.flipped = False
         self.pier_ref: str | None = None
         self.offset = (0.0, 0.0)  # (d_alt, d_az) the frames land off the commanded pointing
@@ -382,16 +442,29 @@ class HorizonScanJob:
         self.ref_cloudy = False
         self.ref_best: float | None = None
         self.solves_failed = 0
-        self.n = 0
-        self._publish_profile()
-        self._phase("scanning", f"Scanning {rng:g}° of azimuth from {az_from:g}°…")
+        self.n = max((int(f["n"]) for f in sc["frames"]), default=-1) + 1
+        self._saved_at = len(sc["frames"])
 
         prev_h: float | None = None
         done_az = 0.0                       # azimuth covered from az_from (unwrapped)
-        half_guess = min(fov) / 2
-        az = az_from + half_guess
+        az = az_from + min(fov) / 2
+        if resume:
+            az, done_az, prev_h = float(resume["az"]), float(resume["doneAz"]), resume.get("prevH")
+            self.offset = tuple(resume.get("offset") or (0.0, 0.0))   # until the plate solve measures it again
+            self.exposure = float(resume.get("exposure") or self.exposure)
+            self.auto_exposure = False      # found the first time
+        left = {**p, "azFrom": az_from + done_az, "azTo": az_from + rng}
+        self.state["framesEstimate"] = len(sc["frames"]) + estimate(left, fov)["frames"]
+        self._cursor = {"az": az, "doneAz": done_az, "prevH": prev_h}
+        self._publish_profile()
+        if resume:
+            self._phase("scanning", f"Resuming at azimuth {az % 360:.1f}° ({rng - done_az:.0f}° of {rng:g}° left)…")
+        else:
+            self._phase("scanning", f"Scanning {rng:g}° of azimuth from {az_from:g}°…")
+
         while done_az < rng - 1e-6:
             self._check()
+            self._cursor = {"az": az, "doneAz": done_az, "prevH": prev_h}
             col_alt = prev_h if prev_h is not None else ceiling
             # Width of a frame at the column's altitude decides the step (known once the orientation is).
             width = self._frame_width(az, col_alt, fov)
@@ -408,7 +481,9 @@ class HorizonScanJob:
             self._publish_profile()
             done_az = (az + step / 2) - az_from
             az = az + step
-            if sc["frames"] and len(sc["frames"]) % 5 == 0:
+            self._cursor = {"az": az, "doneAz": done_az, "prevH": prev_h}
+            if len(sc["frames"]) - self._saved_at >= 5:
+                self._saved_at = len(sc["frames"])
                 self._save()
 
     def _frame_width(self, az: float, alt: float, fov: list[float]) -> float:
@@ -579,13 +654,7 @@ class HorizonScanJob:
         mount = await nina.mount_info()
         pier = str(mount.get("SideOfPier") or "")
         t0 = self._clock()
-        solved = None
-        try:
-            png, solved = await nina.capture(self.exposure, self.gain, solve=solve, scale=self.dl_scale)
-        except NinaError:
-            if not solve:
-                raise
-            png, solved = await nina.capture(self.exposure, self.gain, solve=False, scale=self.dl_scale)
+        png, solved = await self._capture(solve)
         jd = hg.julian_day(t0 + self.exposure / 2)
         img = await asyncio.to_thread(_decode, png)
         ih, iw = img.shape[:2]
@@ -618,6 +687,27 @@ class HorizonScanJob:
         self.state["framesDone"] = len(sc["frames"])
         self._publish_profile()
         return det, fr
+
+    async def _capture(self, solve: bool) -> tuple[bytes, dict | None]:
+        """NINA's snapshot, tried again when it fails (NINA answers "Unknown error" now and then, or drops off for a
+        moment); a plate solve that fails falls back to the frame alone, at once."""
+        nina = self.obs.nina
+        assert nina is not None
+        retries = 0
+        while True:
+            try:
+                return await nina.capture(self.exposure, self.gain, solve=solve, scale=self.dl_scale)
+            except (NinaError, NinaUnavailable) as exc:
+                if solve and isinstance(exc, NinaError):
+                    solve = False
+                    continue
+                if retries >= CAPTURE_RETRIES:
+                    raise
+                retries += 1
+                self._note(f"The capture failed ({exc}): trying again in {CAPTURE_RETRY_S:g} s "
+                           f"({retries}/{CAPTURE_RETRIES}).")
+                await self._sleep(CAPTURE_RETRY_S)
+                self._check()
 
     def _apply_solve(self, solved: dict, alt: float, az: float, jd: float, iw: int, pier: str) -> None:
         sc = self.scan
@@ -699,7 +789,46 @@ def delete_files(root: Path, scan_id: str) -> None:
         pass
 
 
+def public(sc: dict) -> dict:
+    """A scan's record for the page: without its frames (sent as tiles) and its resume snapshot."""
+    return {k: v for k, v in sc.items() if k not in PRIVATE} | {"resumable": resumable(sc)}
+
+
+def resumable(sc: dict) -> bool:
+    return sc.get("status") in RESUMABLE and snapshot_of(sc) is not None
+
+
+def snapshot_of(sc: dict) -> dict | None:
+    """Where a scan resumes: its saved snapshot, or for a scan saved before there were any, one rebuilt from its
+    profile (the bins' brackets and edges, to the hundredth of a degree) and its last frame (the column redone)."""
+    if (sc.get("resume") or {}).get("bins"):
+        return sc["resume"]
+    prof, frames, p = sc.get("profile") or [], sc.get("frames") or [], sc.get("params") or {}
+    if not prof or not frames or not sc.get("res"):
+        return None
+    tol = max(0.1, float(sc["res"]))
+    bins = []
+    for b in prof:
+        st = b.get("status")
+        if st in ("cloud", "moon", "nogo"):
+            bins.append({"lb": -5.0, "ub": 90.0, "status": st})
+        elif st in (None, "pending"):
+            bins.append({"lb": float(b["lb"]), "ub": float(b["ub"])})
+        else:
+            edge = b["alt"] if st == "measured" and b.get("alt") is not None and b["ub"] - b["lb"] <= tol + 0.02 else None
+            bins.append({"lb": float(b["lb"]), "ub": float(b["ub"]), "edge": edge, "edge_q": 0.5 if edge is not None else 0.0,
+                         "low": bool(b.get("low")), "seen": True})
+    az_from = float(p.get("azFrom") or 0.0) % 360.0
+    last = frames[-1]
+    off = (float(last["az"]) - az_from) % 360.0
+    near = [b["alt"] for b in prof if b.get("alt") is not None and abs(hg.wrap180(float(b["az"]) - float(last["az"]))) <= 2]
+    fov = min((sc.get("optics") or {}).get("fov") or [1.0])
+    return {"bins": bins, "az": az_from + off, "doneAz": max(0.0, off - fov / 2),
+            "prevH": float(np.median(near)) if near else None, "offset": [0.0, 0.0],
+            "exposure": float(last.get("exposure") or 3.0)}
+
+
 def scan_summary(sc: dict) -> dict:
     return {k: sc.get(k) for k in ("id", "siteId", "siteName", "started", "finished", "status", "partial")} | {
-        "frames": len(sc.get("frames") or []), "params": sc.get("params")}
+        "frames": len(sc.get("frames") or []), "params": sc.get("params"), "resumable": resumable(sc)}
 

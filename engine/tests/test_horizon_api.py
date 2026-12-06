@@ -70,3 +70,27 @@ def test_interrupted_scans_are_marked(tmp_path, data_root):
         assert r.status_code == 200
         assert r.json()["scans"][0]["status"] == "interrupted"
         assert r.json()["readiness"]["ready"] is False   # NINA isn't connected in the tests
+
+
+def test_resume_endpoint_and_private_snapshot(tmp_path, data_root):
+    """An interrupted scan with a snapshot says it is resumable; its snapshot isn't sent; resuming needs NINA."""
+    from fastapi.testclient import TestClient
+
+    from astrodash.api import create_app
+    from astrodash.config import Config
+
+    cfg = Config(data_root=data_root, db_path=tmp_path / "var" / "db.sqlite")
+    cache = HeaderCache(cfg.db_path)
+    cache.save_site("home", {"id": "home", "name": "Home", "lat": 45.5, "lon": -73.5})
+    snap = {"bins": [{"lb": -5.0, "ub": 90.0}], "az": 10.0, "doneAz": 9.0, "prevH": None}
+    cache.save_horizon_scan("a1b2c3d4e5f6", "home", {"id": "a1b2c3d4e5f6", "siteId": "home", "status": "running",
+                                                     "frames": [], "rev": 1, "resume": snap, "lat": 45.5, "lon": -73.5,
+                                                     "params": {"floor": 10.0, "ceiling": 40.0, "noGo": []}})
+    app = create_app(cfg, scan_on_start=False)
+    with TestClient(app) as client:
+        assert client.get("/api/live/horizon-scan", params={"siteId": "home"}).json()["scans"][0]["resumable"] is True
+        polled = client.get("/api/live/horizon-scan/poll", params={"scanId": "a1b2c3d4e5f6"}).json()["scan"]
+        assert "resume" not in polled and polled["resumable"] is True
+        r = client.post("/api/live/horizon-scan/a1b2c3d4e5f6/resume")
+        assert r.status_code == 409 and "NINA" in r.json()["detail"]
+        assert client.post("/api/live/horizon-scan/ffffffffffff/resume").status_code == 404

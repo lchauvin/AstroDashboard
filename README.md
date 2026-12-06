@@ -59,7 +59,9 @@ Refused with the sun above −12°, a sequence running, a Center on it under way
 never pointed below the site's scan floor or into its no-go azimuths. PHD2 is stopped if it guides; at the end the filter is put
 back and the mount slewed back where it was. The panorama fills in live (frames reprojected on an az × alt grid, in
 `var/horizon-scans/`); the result can be corrected with brushes and a line tool, then goes into the site's horizon editor as a
-draft — saved only with the site. `--fake-observatory` simulates a sky with trees, a lit roof and a light dome.
+draft — saved only with the site. A capture NINA fails is tried twice more (5 s apart) before the scan stops; a failed,
+cancelled or interrupted scan can be **resumed** from the scans list: it goes on in the same record from the column it stopped
+in, after a new plate solve and reference frame. `--fake-observatory` simulates a sky with trees, a lit roof and a light dome.
 
 **Time** (Diagnostics → a night → Time): where the night's dark hours went, every target of the night, from the lights'
 headers alone (so every night has one, analysed or not). Astronomical dusk to dawn at the lights' site, cut into exposure

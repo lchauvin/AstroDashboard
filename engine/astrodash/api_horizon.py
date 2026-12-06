@@ -68,7 +68,7 @@ def register(app: FastAPI, state) -> None:
     root = state.cfg.db_path.parent / "horizon-scans"
     job = obs.horizon_scan
     job.root = lambda: root
-    # A scan the engine was stopped in the middle of: it won't resume.
+    # A scan the engine was stopped in the middle of: interrupted (it can be resumed from its last save).
     for sc in cache.horizon_scans():
         if sc.get("status") == "running":
             sc["status"] = "interrupted"
@@ -151,6 +151,14 @@ def register(app: FastAPI, state) -> None:
         except HorizonScanRefused as exc:
             raise HTTPException(409, detail=str(exc)) from exc
 
+    @app.post("/api/live/horizon-scan/{scan_id}/resume")
+    async def horizon_scan_resume(scan_id: str) -> dict[str, Any]:
+        sc = _scan(scan_id)
+        try:
+            return {"job": job.resume(sc, _site(sc["siteId"]))}
+        except HorizonScanRefused as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+
     @app.post("/api/live/horizon-scan/cancel")
     async def horizon_scan_cancel() -> dict[str, Any]:
         return {"job": job.cancel()}
@@ -163,7 +171,7 @@ def register(app: FastAPI, state) -> None:
         out: dict[str, Any] = {"job": job.as_dict(), "scanId": sc["id"], "rev": sc.get("rev", 0),
                                "frames": [f for f in sc["frames"] if f["n"] >= since][:hs.MAX_TILES_PER_POLL]}
         if sc.get("rev", 0) != rev:
-            out["scan"] = {k: v for k, v in sc.items() if k != "frames"}
+            out["scan"] = hs.public(sc)
         return out
 
     @app.get("/api/live/horizon-scan/{scan_id}/tile/{n}.png")

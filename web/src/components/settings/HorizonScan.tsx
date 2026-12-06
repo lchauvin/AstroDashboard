@@ -32,7 +32,7 @@ type Readiness = {
   gain: number | null;
   simulated: boolean;
 };
-type Summary = { id: string; started: number; finished: number | null; status: string; partial: boolean; frames: number };
+type Summary = { id: string; started: number; finished: number | null; status: string; partial: boolean; frames: number; resumable?: boolean };
 type ScanMeta = {
   id: string;
   siteId: string;
@@ -284,6 +284,20 @@ export function HorizonScan({
     }
   }
 
+  // A failed, cancelled or interrupted scan goes on where it stopped, in the same record (same panorama).
+  async function resume(id: string) {
+    setError(null);
+    try {
+      const r = await enginePost<{ job: Job }>(`/api/live/horizon-scan/${id}/resume`);
+      setJob(r.job);
+      setSetupOpen(false);
+      setTool("pan");
+      setTick((n) => n + 1); // the poll had stopped with the scan: follow it again
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function cancel() {
     try {
       setJob((await enginePost<{ job: Job }>("/api/live/horizon-scan/cancel")).job);
@@ -305,6 +319,7 @@ export function HorizonScan({
 
   const use = () => onUse(mergeIntoSite(current, edited.filter((s) => s.alt != null)));
   const frame = openFrame != null ? frames.find((f) => f.n === openFrame) : null;
+  const selected = scans.find((s) => s.id === scanId);
   const p = (patch: Partial<Params>) => setParams((x) => ({ ...x, ...patch }));
   const num = (v: string) => (v === "" ? null : Number(v));
 
@@ -465,6 +480,17 @@ export function HorizonScan({
               </option>
             ))}
           </select>
+          {scanId && !running && selected?.resumable ? (
+            <button
+              type="button"
+              className="button"
+              disabled={!readiness?.ready}
+              onClick={() => resume(scanId)}
+              title={readiness?.ready ? "Go on from where this scan stopped (a new plate solve and reference first)" : `Can't scan now: ${readiness?.problems.join(", ") ?? "…"}`}
+            >
+              <Play size={12} /> Resume
+            </button>
+          ) : null}
           {scanId && !(runningHere && job?.scanId === scanId) ? (
             <button type="button" className={styles.link} onClick={() => remove(scanId)} title="Delete this scan and its images">
               <Trash2 size={12} /> delete
@@ -562,7 +588,7 @@ export function HorizonScan({
         <p className={styles.muted}>Loading the scan…</p>
       ) : null}
 
-      {frame && meta ? <FrameView scanId={meta.id} frame={frame} onClose={() => setOpenFrame(null)} /> : null}
+      {frame && meta ? <FrameView scanId={meta.id} frame={frame} ppd={meta.ppd ?? 60} res={meta.res} onClose={() => setOpenFrame(null)} /> : null}
     </div>
   );
 }
@@ -580,20 +606,35 @@ function body(params: Params, partial: boolean, sparse: boolean, limits: ScanLim
   };
 }
 
-/** One frame, with what each azimuth bin saw in it (top to bottom: sky, fewer stars, no stars). */
-function FrameView({ scanId, frame, onClose }: { scanId: string; frame: ScanFrame; onClose: () => void }) {
+/** One frame, with what each azimuth bin saw in it (sky, fewer stars, no stars), laid over the frame reprojected
+ *  onto the horizon (azimuth to the right, the zenith up), where the bins are; or the frame as the camera took it,
+ *  turned by the camera angle and the mount (the bars don't apply to it as drawn). */
+function FrameView({ scanId, frame, ppd, res, onClose }: { scanId: string; frame: ScanFrame; ppd: number; res?: number; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [raw, setRaw] = useState(false);
+  const [bars, setBars] = useState(true);
+  // Opened below the panorama, out of sight: bring it into view (again for each frame clicked).
+  useEffect(() => {
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [frame.n]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   const bins = frame.bins ?? [];
-  const top = Math.max(...bins.map((b) => b.top), frame.alt + 1);
-  const bottom = Math.min(...bins.map((b) => b.bottom), frame.alt - 1);
-  const H = 160;
-  const y = (alt: number) => ((top - alt) / (top - bottom)) * H;
+  const t = frame.tile;
+  const wDeg = t.w / ppd;
+  const hDeg = t.h / ppd;
+  // Bin azimuths are 0–360°, the tile's may run past either end: unwrap them onto it.
+  const x = (az: number) => ((((az - t.az0) % 360) + 360) % 360);
+  const width = res ?? binSpacing(bins);
+  // A degree of azimuth is cos(alt) of a degree on the sky: drawn so, the frame keeps its shape (not 6:1 at 80°).
+  const k = Math.max(0.1, Math.cos((frame.alt * Math.PI) / 180));
+  const azLo = (((t.az0 % 360) + 360) % 360).toFixed(1);
+  const azHi = ((((t.az0 + wDeg) % 360) + 360) % 360).toFixed(1);
   return (
-    <div className={styles.frameView} role="dialog" aria-label={`Frame ${frame.n + 1}`}>
+    <div ref={ref} className={styles.frameView} role="dialog" aria-label={`Frame ${frame.n + 1}`}>
       <div className={styles.frameHead}>
         <strong>Frame {frame.n + 1}</strong>
         <span className={styles.muted}>
@@ -604,27 +645,71 @@ function FrameView({ scanId, frame, onClose }: { scanId: string; frame: ScanFram
           close
         </button>
       </div>
-      <div className={styles.frameBody}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={`/engine/api/live/horizon-scan/${scanId}/frame/${frame.n}.jpg`} alt={`Frame ${frame.n + 1}`} className={styles.frameImg} />
-        {bins.length ? (
-          <div>
-            <div className={styles.fieldLabel}>By azimuth, top to bottom</div>
-            <svg width={Math.max(120, bins.length * 14)} height={H} className={styles.strips} role="img" aria-label="What each azimuth bin saw">
-              {bins.map((b, i) =>
-                b.cells.map(([hi, lo, s], k) => (
-                  <rect key={`${i}-${k}`} x={i * 14 + 1} y={y(hi)} width={12} height={Math.max(1, y(lo) - y(hi))}
-                    className={s === "sky" ? styles.cellSky : s === "low" ? styles.cellLow : s === "blocked" ? styles.cellBlocked : styles.cellNone} />
-                )),
-              )}
-              {bins.map((b, i) => (b.edge != null ? <line key={`e${i}`} x1={i * 14} x2={i * 14 + 14} y1={y(b.edge)} y2={y(b.edge)} className={styles.edgeLine} /> : null))}
-            </svg>
-            <p className={styles.hint}>Green: stars as in the sky; amber: fewer; red: none. The line is the horizon found.</p>
-          </div>
-        ) : (
-          <p className={styles.hint}>Not analysed (a reference or check frame, or taken before the plate solve).</p>
-        )}
+      <div className={styles.frameControls}>
+        <div className={styles.tools} role="group" aria-label="Frame view">
+          <button type="button" className={`${styles.tool} ${styles.toolText} ${!raw ? styles.toolOn : ""}`} aria-pressed={!raw} onClick={() => setRaw(false)}>
+            On the horizon
+          </button>
+          <button type="button" className={`${styles.tool} ${styles.toolText} ${raw ? styles.toolOn : ""}`} aria-pressed={raw} onClick={() => setRaw(true)}>
+            As the camera saw it
+          </button>
+        </div>
+        {!raw && bins.length ? (
+          <label className={`${styles.layer} ${styles.nowrap}`}>
+            <input type="checkbox" checked={bars} onChange={(e) => setBars(e.target.checked)} /> what each azimuth saw
+          </label>
+        ) : null}
       </div>
+      {raw ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/engine/api/live/horizon-scan/${scanId}/frame/${frame.n}.jpg`} alt={`Frame ${frame.n + 1}`} className={styles.frameImg} />
+          <p className={styles.hint}>Turned by the camera angle and the mount: the zenith is not up here. The bars are on the horizon view.</p>
+        </>
+      ) : (
+        <>
+          <svg viewBox={`0 0 ${wDeg * k} ${hDeg}`} className={styles.frameHorizon} role="img" aria-label={`Frame ${frame.n + 1} on the horizon`}>
+            <g transform={`scale(${k} 1)`}>
+            <image href={`/engine/api/live/horizon-scan/${scanId}/tile/${frame.n}.png`} x={0} y={0} width={wDeg} height={hDeg} preserveAspectRatio="none" />
+            {bars && width
+              ? bins.map((b) => (
+                  <g key={b.az}>
+                    {b.cells.map(([hi, lo, s], k) => (
+                      <rect key={k} x={x(b.az) - width / 2} y={t.top - hi} width={width} height={Math.max(0, hi - lo)}
+                        className={`${styles.overlayCell} ${s === "sky" ? styles.cellSky : s === "low" ? styles.cellLow : s === "blocked" ? styles.cellBlocked : styles.cellNone}`} />
+                    ))}
+                    {b.edge != null ? (
+                      <line x1={x(b.az) - width / 2} x2={x(b.az) + width / 2} y1={t.top - b.edge} y2={t.top - b.edge} className={styles.overlayEdge} />
+                    ) : null}
+                  </g>
+                ))
+              : null}
+            </g>
+          </svg>
+          <div className={styles.frameAxis}>
+            <span>az {azLo}°</span>
+            <span>
+              alt {(t.top - hDeg).toFixed(1)}°–{t.top.toFixed(1)}° · the zenith up
+            </span>
+            <span>az {azHi}° →</span>
+          </div>
+          <p className={styles.hint}>
+            {bins.length
+              ? "Green: stars as in the sky; amber: fewer; red: none. The white line is the horizon found."
+              : "Not analysed (a reference or check frame, or taken before the plate solve)."}
+          </p>
+        </>
+      )}
     </div>
   );
+}
+
+/** The bins' width when the scan doesn't say (older scans): their smallest spacing. */
+function binSpacing(bins: { az: number }[]): number {
+  let best = Infinity;
+  for (let i = 1; i < bins.length; i++) {
+    const d = (((bins[i].az - bins[i - 1].az) % 360) + 360) % 360;
+    if (d > 1e-6 && d < best) best = d;
+  }
+  return Number.isFinite(best) ? best : 0;
 }

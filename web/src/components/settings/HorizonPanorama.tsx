@@ -27,6 +27,16 @@ type LearnedBin = { az: number; width: number; horizon: number | null };
 
 const HEIGHT = 360;
 const HANDLE_PX = 7;
+const CLICK_SLOP_PX = 6; // a press that moves less than this is a click (open the frame), not a pan
+
+/** A pointer's position in the canvas's own pixels (the ones it draws in). Under the desktop body zoom (global.css)
+ *  the bounding rect and clientX are on-screen pixels, 1.25× the canvas's: scaled back by its layout width. */
+function canvasXY(cv: HTMLCanvasElement, e: { clientX: number; clientY: number }) {
+  const r = cv.getBoundingClientRect();
+  const sx = r.width ? cv.offsetWidth / r.width : 1;
+  const sy = r.height ? cv.offsetHeight / r.height : 1;
+  return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sy };
+}
 
 /**
  * The scan's live panorama on a canvas: the frames reprojected on an az × alt grid (azimuth unwrapped from the
@@ -398,9 +408,7 @@ export function HorizonPanorama({
     if (!cv) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const r = cv.getBoundingClientRect();
-      const x = e.clientX - r.left;
-      const y = e.clientY - r.top;
+      const { x, y } = canvasXY(cv, e);
       setView((v) => {
         const az = v.az + x / v.z;
         const alt = v.alt - y / v.z;
@@ -413,10 +421,7 @@ export function HorizonPanorama({
     return () => cv.removeEventListener("wheel", onWheel);
   }, []);
 
-  const local = (e: React.PointerEvent | React.MouseEvent) => {
-    const r = canvas.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
-  };
+  const local = (e: React.PointerEvent | React.MouseEvent) => canvasXY(canvas.current!, e);
   const handleAt = (x: number, y: number) =>
     handles.findIndex((h) => Math.abs(xOf(h.az) - x) <= HANDLE_PX && Math.abs(yOf(h.alt) - y) <= HANDLE_PX);
 
@@ -452,7 +457,8 @@ export function HorizonPanorama({
     if (d.kind === "pan") {
       const dx = x - d.x;
       const dy = y - d.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+      if (Math.abs(dx) + Math.abs(dy) > CLICK_SLOP_PX) d.moved = true;
+      if (!d.moved) return; // a click in the making: the view stays put
       setView({ ...d.view, az: d.view.az - dx / d.view.z, alt: d.view.alt + dy / d.view.z });
     } else if (d.kind === "stroke") {
       const az = unwrapFrom(w.az, d.samples[0].az - 180);
