@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from . import plans
+from .planning import known_goals
 
 log = logging.getLogger(__name__)
 
@@ -60,12 +61,11 @@ def register(app: FastAPI, state) -> None:
     cache = state.cache
     images_root: Path = state.cfg.db_path.parent / "plans"
 
-    def _known_goals(goals: dict[str, Any]) -> dict[str, Any]:
-        return {f: g for f, g in goals.items() if isinstance(g, dict) and g.get("mode") in ("hours", "match", "none")}
-
     def _current_goals(rev: dict[str, Any]) -> dict[str, Any]:
         stored = cache.goals()
-        return _known_goals(stored.get(rev["id"]) if rev["id"] in stored else rev.get("goals") or {})
+        if rev["id"] in stored:
+            return known_goals(stored[rev["id"]], True)
+        return known_goals(rev.get("goals"), False)
 
     def _candidates(plan: dict[str, Any]) -> list[dict[str, Any]]:
         lib = state.library

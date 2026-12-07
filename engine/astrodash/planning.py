@@ -112,6 +112,16 @@ def nearest_site(sites: list[dict[str, Any]], lat: float | None, lon: float | No
     return best[0] if best else None
 
 
+GOAL_MODES = ("hours", "snr", "match", "none")
+
+
+def known_goals(goals: dict[str, Any] | None, from_dashboard: bool) -> dict[str, Any]:
+    """Goals in a mode the dashboard has. An SNR goal counts only when saved in the dashboard: one in a target.json
+    is from the old modelled SNR (PLAN §6.7), on another scale, and reads as no goal."""
+    modes = GOAL_MODES if from_dashboard else ("hours", "match", "none")
+    return {f: g for f, g in (goals or {}).items() if isinstance(g, dict) and g.get("mode") in modes}
+
+
 def accepted_seconds(rev: dict[str, Any], summaries: list[dict[str, Any]],
                      aliases: dict[str, str]) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, Any]]]:
     """Integration after diagnostics rejection, per filter and per session.
@@ -121,36 +131,49 @@ def accepted_seconds(rev: dict[str, Any], summaries: list[dict[str, Any]],
     by an analysis ("analysedSeconds"). Per analysed session folder: its accepted seconds,
     rejected frames and when the analysis finished.
     """
-    stored = {r["session"]: r for r in summaries if r["revisionId"] == rev["id"]}
     out: dict[str, dict[str, float]] = {}
     sessions: dict[str, dict[str, Any]] = {}
+    for s, per, diag in session_seconds(rev, summaries, aliases):
+        accepted = 0.0
+        for filt, x in per.items():
+            accepted += x["good"]
+            if s.get("ignored"):
+                continue  # listed with its own numbers, never in the target's
+            o = out.setdefault(filt, {"seconds": 0.0, "goodSeconds": 0.0, "analysedSeconds": 0.0})
+            o["seconds"] += x["seconds"]
+            o["analysedSeconds"] += x["seconds"] if x["analysed"] else 0.0
+            o["goodSeconds"] += x["good"]
+        if diag:
+            rejected = sum(g.get("rejected") or 0 for g in diag["summary"].get("lights", []))
+            sessions[s["folder"]] = {"finished": diag["finished"], "acceptedSeconds": accepted, "rejected": rejected}
+    return out, sessions
+
+
+def session_seconds(rev: dict[str, Any], summaries: list[dict[str, Any]], aliases: dict[str, str]):
+    """Per session (ignored ones too): (session, {filter: {seconds, good, analysed, panels}}, its stored diagnostic).
+
+    good: diagnostics' kept time where the filter was analysed, the acquired time elsewhere. panels: a mosaic's
+    acquired seconds per panel ({} for a single field), to share the good time out.
+    """
+    stored = {r["session"]: r for r in summaries if r["revisionId"] == rev["id"]}
     for s in rev["sessions"]:
-        raw: dict[str, float] = {}
+        per: dict[str, dict[str, Any]] = {}
         for g in s["lightGroups"]:
             if g["frames"]:
-                raw[g["filter"]] = raw.get(g["filter"], 0.0) + g["seconds"]
+                x = per.setdefault(g["filter"], {"seconds": 0.0, "panels": {}})
+                x["seconds"] += g["seconds"]
+                if g.get("panel"):
+                    x["panels"][g["panel"]] = x["panels"].get(g["panel"], 0.0) + g["seconds"]
         diag = stored.get(s["folder"])
         kept: dict[str, float] = {}
-        rejected = 0
         if diag:
             for g in diag["summary"].get("lights", []):
                 filt = aliases.get(str(g.get("filter", "")).casefold(), g.get("filter"))
                 kept[filt] = kept.get(filt, 0.0) + (g.get("keptSeconds") or 0)
-                rejected += g.get("rejected") or 0
-        accepted = 0.0
-        for filt, secs in raw.items():
-            analysed = bool(diag and filt in kept)
-            good = min(secs, kept[filt]) if analysed else secs
-            accepted += good
-            if s.get("ignored"):
-                continue  # listed with its own numbers, never in the target's
-            o = out.setdefault(filt, {"seconds": 0.0, "goodSeconds": 0.0, "analysedSeconds": 0.0})
-            o["seconds"] += secs
-            o["analysedSeconds"] += secs if analysed else 0.0
-            o["goodSeconds"] += good
-        if diag:
-            sessions[s["folder"]] = {"finished": diag["finished"], "acceptedSeconds": accepted, "rejected": rejected}
-    return out, sessions
+        for filt, x in per.items():
+            x["analysed"] = bool(diag and filt in kept)
+            x["good"] = min(x["seconds"], kept[filt]) if x["analysed"] else x["seconds"]
+        yield s, per, diag
 
 
 def panel_seconds(rev: dict[str, Any]) -> dict[str, dict[str, float]]:

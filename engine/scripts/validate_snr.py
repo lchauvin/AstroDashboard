@@ -111,7 +111,7 @@ def measure(cfg, cache, lib) -> tuple[list[dict[str, Any]], dict[tuple, float]]:
     for (rev, night, filt, rel), s in kept_s.items():
         hours[(rev, panels.get(rel), filt, night)] += s / 3600
     subs: list[dict[str, Any]] = []
-    stamps = svc._stamps()
+    stamps = svc._stamps(cache.diagnostic_summaries())
     for rev_id, rev in lib.revisions.items():
         plan = svc._plan(lib, rev, stamps)
         known = cache.match_frames([f["path"] for f in plan["lights"]] + list(plan["flats"]))
@@ -398,6 +398,47 @@ def gain_errors(rows: list[dict[str, Any]], model: str) -> list[float]:
     return out
 
 
+def projections(units: dict[tuple, dict[str, dict[str, Any]]], first: int) -> list[dict[str, Any]]:
+    """A target's final SNR projected from its first nights by the dashboard's own code (match.snr_stats and
+    match.project), given the good hours shot after them: the projection, its range and what was measured."""
+    out = []
+    for unit, per in units.items():
+        if not measurable(per):
+            continue
+        order = sorted((n for n in per if per[n]["hours"] > 0), key=lambda n: per[n]["date"])
+        if len(order) <= first:
+            continue
+        known = [{"rate": per[n]["qh"], "se": (per[n]["se"] or match.SAMPLE_SE) * per[n]["qh"], "cv": per[n]["cv"],
+                  "hours": per[n]["hours"]} for n in order[:first]]
+        st = match.snr_stats(known)
+        if st is None or st["rate"] <= 0:
+            continue
+        later = sum(per[n]["hours"] for n in order[first:])
+        actual = math.sqrt(sum(per[n]["qh"] * per[n]["hours"] for n in order))
+        p = match.project(st, later)
+        out.append({"unit": unit, "actual": actual, **p, "later": later})
+    return out
+
+
+def projection_lines(units: dict[tuple, dict[str, dict[str, Any]]]) -> list[str]:
+    lines = ["", "Final SNR projected from a target's first nights (the dashboard's own code), and how often what was "
+             f"measured fell in its range (meant to be 80 %; night spread {match.NIGHT_SIGMA}, worth "
+             f"{match.NIGHT_SIGMA_WEIGHT} nights):"]
+    for first in (1, 2, 3):
+        ps = projections(units, first)
+        if not ps:
+            continue
+        err = [abs(p["snr"] / p["actual"] - 1) for p in ps]
+        inside = sum(p["low"] <= p["actual"] <= p["high"] for p in ps)
+        below = sum(p["actual"] < p["low"] for p in ps)
+        width = statistics.median([(p["high"] - p["low"]) / 2 / p["snr"] for p in ps])
+        lines.append(f"  from {first} night{'s' if first > 1 else ' '}: typical error ±{100 * statistics.median(err):.0f} %, "
+                     f"P90 {100 * float(np.percentile(err, 90)):.0f} %; range ±{100 * width:.0f} % (median), holds the "
+                     f"measured SNR {100 * inside / len(ps):.0f} % of the time ({below} below it, "
+                     f"{len(ps) - inside - below} above; {len(ps)} target × filter)")
+    return lines
+
+
 def report(rows: list[dict[str, Any]], units: dict, subs: list, measured: list) -> str:
     lines = [f"Subs measured: {len(measured)} of {len(subs)} sampled (Match's frames), "
              f"{len(units)} target × panel × filter with ≥ 2 nights, {sum(len(u) for u in units.values())} nights."]
@@ -421,6 +462,7 @@ def report(rows: list[dict[str, Any]], units: dict, subs: list, measured: list) 
         if e:
             lines.append(f"  {m:>10}: median |error| {statistics.median([abs(x) for x in e]):.1f} pts, "
                          f"P90 {float(np.percentile([abs(x) for x in e], 90)):.1f} pts ({len(e)} nights)")
+    lines += projection_lines(units)
     for model in ("forecast", "recent"):
         lines += ["", f"Worst predictions (earlier nights only, '{model}' model):"]
         worst = sorted((r for r in rows if r["mode"] == "earlier" and r["pred"][model]),
@@ -452,6 +494,7 @@ def main() -> None:
     rows = evaluate(units)
     (a.out / "rows.json").write_text(json.dumps(rows, default=str), encoding="utf-8")
     (a.out / "subs.json").write_text(json.dumps(measured, default=str), encoding="utf-8")
+    (a.out / "units.json").write_text(json.dumps([[list(u), per] for u, per in units.items()], default=str), encoding="utf-8")
     text = report(rows, units, subs, measured)
     (a.out / "report.txt").write_text(text, encoding="utf-8")
     print(text)

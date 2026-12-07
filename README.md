@@ -26,12 +26,19 @@ corners, stay within the nights' spread (dither and drift); ⚠ up to twice it; 
 same way, so a mis-centred or turned framing shows on the first frame of the night. A night's Diagnostics plots each light's
 framing through the night against its dither (shifts only), so a drift such as field rotation stands out (PLAN.md §4.4).
 
-**Goals** (Library or Planning → target → Goals): per filter, **Hours**, **Match** or **None**. Match makes another Library
-target the goal in that filter ("as good as my Heart Nebula in Hα"). Both targets are measured from their kept subs: each
-light binned, flat-fielded with its night's flat, the light-pollution gradient removed, then the nebula's contrast over the
-noise, squared so it adds up over subs. The hours needed are the reference's quality over this target's quality per hour, and
-they appear once this target has an analysed night in that filter (PLAN.md §6.7). No SNR is estimated anywhere any more; the
-moon-aware filter choice comes from how much the moon brightens each filter's sky.
+**Goals** (Library or Planning → target → Goals): per filter, **Hours**, **SNR**, **Match** or **None**. Match makes another
+Library target the goal in that filter ("as good as my Heart Nebula in Hα"). Both targets are measured from their kept subs:
+each light binned, flat-fielded with its night's flat, the light-pollution gradient removed, then the nebula's contrast over
+the noise, squared so it adds up over subs. The hours needed are the reference's quality over this target's quality per hour,
+and they appear once this target has an analysed night in that filter (PLAN.md §6.7).
+
+**Measured SNR** (the goals table's SNR column, PLAN.md §6.10): the same measurement summed over the good hours gives each
+filter's SNR so far (the nebula's mean contrast over one pixel's noise; one yardstick, not PixInsight's), with its 10–90 %
+range, what one more hour adds, and the SNR a goal's hours lead to. An **SNR** goal gives the good hours still needed, with
+a range, at the target's average hour so far. Nothing is modelled from catalogues: a filter shows "not measurable" when its
+subs disagree on the nebula (no brighter than what is left of the gradient), and a mosaic shows its weakest panel.
+`engine/scripts/validate_snr.py` checks the projections against your own nights. The moon-aware filter choice comes from how
+much the moon brightens each filter's sky.
 
 **Center on it** (Library → target → Sessions, under each night): one button per night (per mosaic panel) opens a menu with two
 actions, both on that night's target coordinates, the ones its sequence was told to point at before any dither (the lights' `OBJCTRA`/`OBJCTDEC`/`OBJCTROT`).
@@ -161,6 +168,7 @@ file-mutating call outside the allow-list.
 
 ```powershell
 cd engine; uv run pytest      # synthetic data root, never touches G:\
-cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner and plan-visibility checks
+cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner, plan-visibility and measured-SNR checks
+cd engine; uv run python scripts/validate_snr.py --out <folder>   # measured SNR against your nights (read-only, a DB copy)
 node --conditions react-server --import tsx scripts/smoke-plan.ts [YYYY-MM-DD]   # tonight's plan against the running engine
 ```

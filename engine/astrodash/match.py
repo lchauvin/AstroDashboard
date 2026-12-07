@@ -12,7 +12,8 @@ reference's quality divided by this target's quality per hour, both measured the
   that shows the target most clearly, so faint OIII is measured where Hα shows the nebula;
 * contrast C = mean(mask) − mean(darkest half outside it), in ADU; noise σ = the frame's
   per-pixel background noise (astro-eval's noise_mad); quality q = (C/σ)², which adds up over
-  subs like SNR² and does not depend on the gain or the sub length per hour.
+  subs like SNR² and does not depend on the gain or the sub length per hour. So the stack's
+  SNR is √(Σ q), and more hours at the same rate project it (snr_stats, project, hours_to).
 
 Frames after a meridian flip (PIERSIDE West) are turned 180° after the flat (the flat follows
 the camera, the nebula follows the sky). Read-only: frames are only opened.
@@ -179,11 +180,110 @@ def summarize(frames: list[dict[str, Any]], mask_filter: str) -> dict[str, dict[
     out: dict[str, dict[str, Any]] = {}
     for filt, fs in by.items():
         masks = own if filt == mask_filter else [full] * len(fs)
-        qs = [quality_per_hour(contrast(f["img"], m), f["noise"], f["exptime"]) for f, m in zip(fs, masks)]
+        cs = [contrast(f["img"], m) for f, m in zip(fs, masks)]
+        qs = [quality_per_hour(c, f["noise"], f["exptime"]) for f, c in zip(fs, cs)]
+        per_night: dict[str, list[tuple[float, float]]] = {}
+        for f, c, q in zip(fs, cs, qs):
+            per_night.setdefault(f["night"], []).append((q, c))
         out[filt] = {
             "qPerHour": round(float(np.mean(qs)), 5),
             "spread": round(float(np.std(qs) / np.mean(qs)), 3) if np.mean(qs) > 0 and len(qs) > 1 else None,
             "frames": len(fs),
-            "nights": len({f["night"] for f in fs}),
+            "nights": len(per_night),
+            "perNight": {n: night_quality(v) for n, v in per_night.items()},
         }
     return out
+
+
+# --------------------------------------------------------------------------- SNR so far, and after more hours
+#
+# q adds up over subs like SNR², so a stack's SNR is √(Σ q) over its subs: the nebula's mean
+# contrast over one pixel's noise, at this pixel scale (one yardstick, not PixInsight's SNR).
+# Only a sample of each night's subs is measured, so a night counts as its rate × its good hours.
+# Hours not measured (a night not analysed yet) count at the target's average rate. The ranges
+# (10th–90th percentile) come from the sampling and from how much a target's nights differ;
+# engine/scripts/validate_snr.py checks them against your nights (2026-12-06).
+
+SNR_Z = 1.2816           # the ranges are the 10th–90th percentile
+NIGHT_SIGMA = 0.40       # how much a night's quality per hour differs from the target's average (log), before its own nights say
+NIGHT_SIGMA_WEIGHT = 3   # … worth this many nights of its own
+SAMPLE_SE = 0.25         # relative error of a night measured on a single sub
+DETECT_CV = 0.3          # measurable: the subs of a night agree on the nebula's contrast to this (median over nights)
+
+
+def night_quality(subs: list[tuple[float, float]]) -> dict[str, Any]:
+    """A night's sampled subs [(quality per hour, contrast)] → its rate, the rate's standard error, and how
+    much its subs agree on the contrast (cv; None under 3 subs)."""
+    qs = np.array([q for q, _ in subs], float)
+    cs = np.array([c for _, c in subs], float)
+    rate = float(qs.mean())
+    se = float(qs.std(ddof=1) / np.sqrt(len(qs))) if len(qs) > 1 else rate * SAMPLE_SE
+    cv = float(cs.std(ddof=1) / abs(cs.mean())) if len(cs) >= 3 and cs.mean() != 0 else None
+    return {"rate": round(rate, 6), "se": round(se, 6), "subs": len(subs), "cv": round(cv, 4) if cv is not None else None}
+
+
+def snr_stats(nights: list[dict[str, Any]], unmeasured_hours: float = 0.0) -> dict[str, Any] | None:
+    """SNR so far of one field in one filter. nights: [{rate, se, cv, hours}] (the measured nights, hours = good
+    hours); unmeasured_hours: good hours of nights without a measurement. None without a measured night."""
+    nights = [n for n in nights if n["hours"] > 0]
+    if not nights:
+        return None
+    hours = sum(n["hours"] for n in nights)
+    q_meas = sum(n["rate"] * n["hours"] for n in nights)
+    rate = q_meas / hours
+    logs = [np.log(n["rate"]) for n in nights if n["rate"] > 0]
+    own = float(np.var(logs, ddof=1)) if len(logs) >= 2 else 0.0
+    sigma = float(np.sqrt((NIGHT_SIGMA_WEIGHT * NIGHT_SIGMA ** 2 + (len(logs) - 1) * own) / (NIGHT_SIGMA_WEIGHT + max(0, len(logs) - 1))))
+    cvs = [n["cv"] for n in nights if n.get("cv") is not None]
+    cv = float(np.median(cvs)) if cvs else None
+    st = {
+        "rate": rate, "sigma": sigma, "nights": len(nights), "hours": hours, "hoursPerNight": hours / len(nights),
+        "unmeasuredHours": unmeasured_hours, "qMeasured": q_meas,
+        "qSampling": float(np.sqrt(sum((n["se"] * n["hours"]) ** 2 for n in nights))),
+        "cv": cv, "measurable": cv is None or cv <= DETECT_CV,
+    }
+    now = project(st, 0.0)
+    return {**st, "snr": now["snr"], "low": now["low"], "high": now["high"], "q": now["q"]}
+
+
+def _future_sigma(st: dict[str, Any], hours: float) -> float:
+    """Log spread of the mean rate over `hours` still to come: their own nights differ, and the average they are
+    predicted from is known from a few nights only."""
+    k = max(1.0, hours / st["hoursPerNight"])
+    return st["sigma"] * float(np.sqrt(1.0 / k + 1.0 / st["nights"]))
+
+
+def project(st: dict[str, Any], extra_hours: float) -> dict[str, float]:
+    """SNR with `extra_hours` more good hours (and the unmeasured ones) at the target's average rate, and its range:
+    the sampling of the measured nights and the spread of the nights to come, combined as independent."""
+    later = st["unmeasuredHours"] + max(0.0, extra_hours)
+    q = st["qMeasured"] + st["rate"] * later
+    sf = SNR_Z * _future_sigma(st, later) if later > 0 else 0.0
+    samp = SNR_Z * st["qSampling"]
+    lo = q - float(np.hypot(samp, st["rate"] * later * (1 - np.exp(-sf))))
+    hi = q + float(np.hypot(samp, st["rate"] * later * (np.exp(sf) - 1)))
+    return {"q": q, "snr": float(np.sqrt(q)), "low": float(np.sqrt(max(0.0, lo))), "high": float(np.sqrt(hi))}
+
+
+HOURS_MAX = 10_000.0
+
+
+def hours_to(st: dict[str, Any], snr: float) -> dict[str, float | None] | None:
+    """Good hours still needed to reach `snr` (0 once reached), and the range: fewest (the range's top reaches it)
+    to most (its bottom does). None for a rate of zero; a bound beyond HOURS_MAX is None."""
+    if st["rate"] <= 0:
+        return None
+    q_now = st["qMeasured"] + st["rate"] * st["unmeasuredHours"]
+
+    def solve(bound: str) -> float | None:
+        if project(st, 0.0)[bound] >= snr:
+            return 0.0
+        if project(st, HOURS_MAX)[bound] < snr:
+            return None
+        lo, hi = 0.0, HOURS_MAX
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if project(st, mid)[bound] < snr else (lo, mid)
+        return hi
+
+    return {"hours": max(0.0, (snr ** 2 - q_now) / st["rate"]), "low": solve("high"), "high": solve("low")}

@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException
 from . import match
 from .diagnostics import overrides
 from .frames import canonical_filter
-from .planning import bias_pedestal
+from .planning import bias_pedestal, session_seconds
 
 log = logging.getLogger(__name__)
 
@@ -97,12 +97,46 @@ class MatchService:
             self._nights[key] = (stamp, info)
         return info
 
-    def _stamps(self) -> dict[tuple[str, str], tuple]:
-        return {(r["revisionId"], r["session"]): (r["finished"], repr(r["summary"])) for r in self.cache.diagnostic_summaries()}
+    @staticmethod
+    def _stamps(summaries: list[dict[str, Any]]) -> dict[tuple[str, str], tuple]:
+        return {(r["revisionId"], r["session"]): (r["finished"], repr(r["summary"])) for r in summaries}
+
+    def _good_hours(self, rev: dict[str, Any], summaries: list[dict[str, Any]]) -> dict[tuple[str | None, str], dict[str, float]]:
+        """Good hours per (panel, filter) and night, as the Library counts them (a mosaic's shared out by panel)."""
+        out: dict[tuple[str | None, str], dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        for s, per, _ in session_seconds(rev, summaries, self.cfg.filter_aliases):
+            if s.get("ignored"):
+                continue
+            for filt, x in per.items():
+                if x["panels"] and x["seconds"] > 0:
+                    for panel, secs in x["panels"].items():
+                        out[(panel, filt)][s["folder"]] += x["good"] * secs / x["seconds"] / 3600
+                else:
+                    out[(None, filt)][s["folder"]] += x["good"] / 3600
+        return out
+
+    @staticmethod
+    def _snr(nightly: dict[str | None, dict[str, dict[str, Any]]], hours: dict[tuple[str | None, str], dict[str, float]],
+             filt: str) -> list[dict[str, Any]]:
+        """SNR so far per panel (one entry for a single field) in a filter: measured nights at their good hours,
+        the others at the average rate (match.snr_stats)."""
+        panels = sorted({p for p, f in hours if f == filt} | set(nightly), key=lambda p: (p is not None, str(p)))
+        out = []
+        for panel in panels:
+            per_night = nightly.get(panel, {})
+            hrs = hours.get((panel, filt), {})
+            measured = [{**x, "hours": hrs[n]} for n, x in per_night.items() if hrs.get(n, 0) > 0]
+            unmeasured = sum(h for n, h in hrs.items() if n not in per_night or hrs[n] <= 0)
+            st = match.snr_stats(measured, unmeasured)
+            if st is None:
+                out.append({"panel": panel, "snr": None, "unmeasuredHours": round(unmeasured, 4)})
+            else:
+                out.append({"panel": panel, **{k: round(v, 6) if isinstance(v, float) else v for k, v in st.items()}})
+        return out
 
     def _plan(self, lib, rev: dict[str, Any], stamps: dict[tuple[str, str], tuple] | None = None) -> dict[str, Any]:
         """What the revision's result needs: sampled kept lights and the night's flats per filter."""
-        stamps = self._stamps() if stamps is None else stamps
+        stamps = self._stamps(self.cache.diagnostic_summaries()) if stamps is None else stamps
         panels = self._panel_of(lib)
         lights: list[dict[str, Any]] = []
         flats: dict[str, list[str]] = {}
@@ -241,7 +275,9 @@ class MatchService:
 
     # ------------------------------------------------------------------ results
 
-    def _compute(self, plan: dict[str, Any], known: dict[str, tuple[int, bytes | None, str | None]]) -> dict[str, Any]:
+    def _compute(self, plan: dict[str, Any], known: dict[str, tuple[int, bytes | None, str | None]]
+                 ) -> tuple[dict[str, Any], dict[str, dict[str | None, dict[str, dict[str, Any]]]]]:
+        """(result, per filter → panel → night → its sampled quality)."""
         frames: list[dict[str, Any]] = []
         no_flat = no_pedestal = unreadable = 0
         for f in plan["lights"]:
@@ -267,11 +303,13 @@ class MatchService:
         for f in frames:
             by_panel[f["panel"]].append(f)
         per_filter: dict[str, list[tuple[dict[str, Any], int]]] = defaultdict(list)
+        nightly: dict[str, dict[str | None, dict[str, dict[str, Any]]]] = defaultdict(dict)
         for panel, fs in by_panel.items():
             deepest = match.mask_filter(fs)
             masks[panel or ""] = deepest
             for filt, summary in match.summarize(fs, deepest).items():
                 per_filter[filt].append((summary, summary["frames"]))
+                nightly[filt][panel] = summary["perNight"]
         for filt, parts in per_filter.items():
             n = sum(w for _, w in parts)
             filters[filt] = {
@@ -281,15 +319,17 @@ class MatchService:
                 "nights": len({f["night"] for f in frames if f["filter"] == filt}),
             }
         scales = [f["scale"] for f in frames if f["scale"]]
-        return {"filters": filters, "maskFilter": masks, "scale": round(median(scales), 3) if scales else None,
-                "skipped": {"noFlat": no_flat, "noPedestal": no_pedestal, "unreadable": unreadable}}
+        result = {"filters": filters, "maskFilter": masks, "scale": round(median(scales), 3) if scales else None,
+                  "skipped": {"noFlat": no_flat, "noPedestal": no_pedestal, "unreadable": unreadable}}
+        return result, dict(nightly)
 
-    def revision(self, rev_id: str, priority: int = 1, stamps: dict | None = None) -> dict[str, Any] | None:
+    def revision(self, rev_id: str, priority: int = 1, summaries: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         lib = self._library()
         rev = lib.revisions.get(rev_id) if lib else None
         if rev is None:
             return None
-        plan = self._plan(lib, rev, stamps)
+        summaries = self.cache.diagnostic_summaries() if summaries is None else summaries
+        plan = self._plan(lib, rev, self._stamps(summaries))
         keys = [f["path"] for f in plan["lights"]] + list(plan["flats"])
         known = self.cache.match_frames(keys)
         lights, flats = self._missing(plan, known)
@@ -298,21 +338,24 @@ class MatchService:
         with self._lock:
             cached = self._results.get(rev_id)
         if cached and cached[0] == sig:
-            result = cached[1]
+            result, nightly = cached[1]
         else:
-            result = self._compute(plan, known)
+            result, nightly = self._compute(plan, known)
             with self._lock:
-                self._results[rev_id] = (sig, result)
-        return {"revisionId": rev_id, **result, "analysedNights": plan["analysed"], "unanalysedNights": plan["unanalysed"],
-                "pending": bool(lights or flats), "job": job}
+                self._results[rev_id] = (sig, (result, nightly))
+        # SNR so far: from the cached per-night quality and the good hours now (diagnostics may have changed them).
+        hours = self._good_hours(rev, summaries)
+        filters = {f: {**x, "snr": self._snr(nightly.get(f, {}), hours, f)} for f, x in result["filters"].items()}
+        return {"revisionId": rev_id, **result, "filters": filters, "analysedNights": plan["analysed"],
+                "unanalysedNights": plan["unanalysed"], "pending": bool(lights or flats), "job": job}
 
     def summary(self) -> dict[str, Any]:
         """Every revision's result as far as measured (missing frames are queued in the background)."""
         lib = self._library()
         if lib is None:
             return {}
-        stamps = self._stamps()
-        return {rev_id: self.revision(rev_id, priority=2, stamps=stamps) for rev_id in lib.revisions}
+        summaries = self.cache.diagnostic_summaries()
+        return {rev_id: self.revision(rev_id, priority=2, summaries=summaries) for rev_id in lib.revisions}
 
     def queue(self, rev_id: str) -> None:
         """After an analysis: measure the revision's new frames in the background."""
@@ -326,7 +369,7 @@ class MatchService:
         lib = self._library()
         if lib is None:
             return
-        stamps = self._stamps()
+        stamps = self._stamps(self.cache.diagnostic_summaries())
         for rev_id, rev in lib.revisions.items():
             plan = self._plan(lib, rev, stamps)
             known = self.cache.match_frames([f["path"] for f in plan["lights"]] + list(plan["flats"]))

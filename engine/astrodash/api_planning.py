@@ -87,8 +87,10 @@ FORECAST_RETRY_S = 600
 
 
 class GoalBody(BaseModel):
-    mode: Literal["hours", "match", "none"]
+    mode: Literal["hours", "snr", "match", "none"]
     hours: float | None = Field(default=None, ge=0, le=1000)
+    # snr: the measured SNR to reach in this filter (Match's yardstick, match.snr_stats; PLAN §6.10).
+    snr: float | None = Field(default=None, gt=0, le=10000)
     # match: the target revision whose quality in this filter is the goal (api_match.py measures both).
     ref: str | None = Field(default=None, max_length=200)
 
@@ -412,10 +414,6 @@ def register(app: FastAPI, state) -> None:
 
     # ------------------------------------------------------------------ goals
 
-    def _known_goals(goals: dict[str, Any]) -> dict[str, Any]:
-        """Goals in a mode the dashboard still has (an old SNR goal, e.g. from target.json, reads as none)."""
-        return {f: g for f, g in goals.items() if isinstance(g, dict) and g.get("mode") in ("hours", "match", "none")}
-
     @app.get("/api/goals")
     def goals() -> dict[str, Any]:
         return {"goals": cache.goals()}
@@ -429,11 +427,14 @@ def register(app: FastAPI, state) -> None:
         for filt, g in body.goals.items():
             if g.mode == "hours" and g.hours is None:
                 raise HTTPException(422, detail=f"{filt}: an hours goal needs hours")
+            if g.mode == "snr" and g.snr is None:
+                raise HTTPException(422, detail=f"{filt}: an SNR goal needs the SNR to reach")
             if g.mode == "match" and (not g.ref or g.ref not in lib.revisions):
                 raise HTTPException(422, detail=f"{filt}: a Match goal needs a reference target from the Library")
             if g.mode == "match" and g.ref == rev_id:
                 raise HTTPException(422, detail=f"{filt}: a target cannot match itself")
             clean[filt[:20]] = {"mode": g.mode, **({"hours": g.hours} if g.mode == "hours" and g.hours is not None else {}),
+                                **({"snr": g.snr} if g.mode == "snr" else {}),
                                 **({"ref": g.ref} if g.mode == "match" else {})}
         cache.save_goals(rev_id, clean)
         return {"goals": clean}
@@ -455,7 +456,8 @@ def register(app: FastAPI, state) -> None:
                 "panelSeconds": planning.panel_seconds(rev) if rev["panels"] else {},
                 "lastNight": rev["totals"]["last"], "nights": rev["totals"]["nights"],
                 "filters": [{"filter": f, **v} for f, v in per_filter.items()],
-                "goals": _known_goals(stored_goals.get(rev["id"]) or rev.get("goals") or {}),
+                "goals": (planning.known_goals(stored_goals[rev["id"]], True) if stored_goals.get(rev["id"])
+                          else planning.known_goals(rev.get("goals"), False)),
                 "goalsSource": "dashboard" if rev["id"] in stored_goals else ("target.json" if rev.get("goals") else None),
             })
         return {

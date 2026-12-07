@@ -120,3 +120,12 @@
   outline: none;
   border-color: var(--color-accent);
 }
+
+.snr {
+  min-width: 120px;
+  white-space: nowrap;
+}
+
+.snr .num {
+  font-size: 15px;
+}

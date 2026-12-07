@@ -23,13 +23,39 @@ export type Site = {
   lastNight?: string | null;
 };
 
-export type GoalMode = "hours" | "match" | "none";
-/** hours: as set; match: as good as the revision `ref` in this filter (see goals.ts). */
-export type Goal = { mode: GoalMode; hours?: number; ref?: string };
+export type GoalMode = "hours" | "snr" | "match" | "none";
+/** hours: as set; snr: reach this measured SNR (measuredSnr.ts); match: as good as the revision `ref` in this filter (see goals.ts). */
+export type Goal = { mode: GoalMode; hours?: number; snr?: number; ref?: string };
 export type Goals = Record<string, Goal>;
 
+/**
+ * Engine `match.snr_stats`: one field's SNR so far in a filter (a mosaic has one per panel). `snr: null`: the panel has
+ * good hours but no measured night yet (only `unmeasuredHours` then).
+ */
+export type SnrPanel = {
+  panel: string | null;
+  snr: number | null;
+  low?: number;
+  high?: number;
+  /** Σ quality: SNR² so far, the unmeasured hours at the average rate. */
+  q?: number;
+  /** Quality per good hour, averaged over the measured nights' hours. */
+  rate?: number;
+  /** Log spread of a night's rate around the average (the target's own nights, with a prior). */
+  sigma?: number;
+  nights?: number;
+  hours?: number;
+  hoursPerNight?: number;
+  unmeasuredHours: number;
+  qMeasured?: number;
+  qSampling?: number;
+  /** Median spread of the nebula's contrast between a night's subs; null under 3 subs a night. */
+  cv?: number | null;
+  measurable?: boolean;
+};
+
 /** Engine `api_match.py`: the quality a target gathers per hour in one filter, measured from its subs. */
-export type MatchFilter = { qPerHour: number; spread: number | null; frames: number; nights: number };
+export type MatchFilter = { qPerHour: number; spread: number | null; frames: number; nights: number; snr?: SnrPanel[] };
 export type MatchRevision = {
   revisionId: string;
   filters: Record<string, MatchFilter>;

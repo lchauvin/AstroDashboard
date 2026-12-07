@@ -548,13 +548,13 @@ For each candidate target (your existing targets, NINA `Targets\*.json`, and a c
 
 ### 6.3 SNR (from AstroPlanner)
 
-*(Superseded 2026-11-17 by §6.7: no SNR is estimated any more; the vendored modules remain for the sky model and the rig.)*
+*(Superseded 2026-11-17 by §6.7: no SNR is estimated any more; the vendored modules remain for the sky model and the rig. A measured SNR came back on 2026-12-06, §6.10.)*
 
 SNR vs. integration curves per filter for the selected target, site and rig, plus hours to a target SNR, optimal sub length and read-noise penalty. These are the vendored `src/lib/snr/*` modules, pinned by a ported copy of AstroPlanner's `verify-snr` checks.
 
 ### 6.4 Goals — the bridge between Planning and Library
 
-*(The SNR mode below was replaced by Match on 2026-11-17, §6.7. Hours and None are unchanged.)*
+*(The SNR mode below was replaced by Match on 2026-11-17, §6.7, and came back measured on 2026-12-06, §6.10. Hours and None are unchanged.)*
 
 Goals are set **per revision, per filter**, and **each filter picks its own mode** (decided 2026-10-08):
 
@@ -667,6 +667,25 @@ On the real library (2026-11-17), Hα quality per hour ran Pelican 45, Flaming S
 **Where.** The night page's **Schedule** section: a chart (each scheduled target's altitude, thick and coloured by filter during its block, its floor dotted, cloudy forecast hours hatched, unused time marked), the blocks with filters and times, "Ends: …", alternatives (click to lock one), Lock / Skip tonight, imaging hours of the dark and **Flats (n filters)**; controls for a main target, the shortest block and ideas for gaps (all in the URL). The overview's tonight and next-good-night cards (when within the week) list the blocks, the 7-night tiles say "2 targets · 11h10 · 1 flat", and the ntfy verdict has one 🎯 line per block and a 🧪 flats line. Defaults are in Settings → Goals · Schedule (shortest block 2 h, one more filter must bring 1 h, a target change costs 0.25 h, ideas for gaps on), stored as `schedule` in the dashboard settings.
 
 **Advice only:** nothing is sent to NINA (hands-off rule). **Not built:** flats per rotation (one flat set per filter is assumed), meridian-flip timing, clouds in the optimisation (shown only), and carrying one night's planned hours into the next night's needs.
+
+
+### 6.10 Measured SNR, and SNR goals again (2026-12-06)
+
+**Why.** §6.7 removed the SNR estimate because it modelled the target's brightness. The plan in `SNR_Estimator_Plan.md` asked for it back, measured: what your equipment actually gathers on this target, in this filter, under your skies. Match already measures that, so the SNR is built on it, nothing comes from catalogues, and every number has a range.
+
+**Validated first** (`engine/scripts/validate_snr.py`; read-only, on a copy of the database and Match's stored frames). Each analysed night was hidden in turn and its quality per hour predicted from the other nights (1 573 sampled subs, 53 measurable target × filter, ~230 nights): the average of the other nights is off by ±25 % typically (one night in ten by more than ±110 %); knowing that night's actual noise brings it to ±15 %, and the planner's calibrated sky model only to ±21–24 %. The sky of a single night is the hard part (e.g. WR 134's nights at a Bortle 4 site, with the home coordinates in the headers), so no single-night SNR is shown. A target's **final** SNR, projected from its first night given the hours shot later, was off by ±12 % (P90 27 %), from its first two nights by ±5 % (P90 11 %): that part is shown.
+
+**Definition** (`match.snr_stats`). SNR so far = √(Σ q) over the good subs: Match's q = (contrast ÷ noise)², so it is the nebula's mean contrast over one pixel's noise in the stack, at your pixel scale — one yardstick for all your targets, not PixInsight's SNR. Only a sample of each night's subs is measured (6 per night and filter), so a night counts as its mean quality per hour × its good hours (the Library's rule, `planning.session_seconds`); good hours of a night not measured yet (not analysed, no flat) count at the target's average.
+
+**Projection and ranges** (`match.project`, `match.hours_to`; mirrored in `web/src/lib/planning/measuredSnr.ts`, pinned by `scripts/verify-measured-snr.ts`). More hours are assumed to be like your past ones on the target (its hours-weighted average quality per hour). The 10–90 % range combines the sampling error of the measured nights with the spread of the nights to come: a night's log quality differs from the target's average by σ — its own nights' spread, shrunk toward 0.40 (worth 3 nights) — and the mean of k future nights from an average known from m nights by σ√(1/k + 1/m). On your nights the range held the final SNR 79 % of the time projected from one night and 92–93 % from two or three (aim: 80 %). An SNR goal's hours run from the fewest (the range's top reaches it) to the most (its bottom does).
+
+**Not measurable.** When the subs of a night disagree on the nebula's contrast by more than 30 % (median over nights; ≥ 3 subs a night), the target is no brighter than what is left of the gradient in that filter: no SNR is shown and an SNR goal says why (6 such target × filter on 2026-12-06, e.g. IC 405 in R, G and B, about 0.05 % of the sky).
+
+**Mosaics.** Each panel is measured on its own; the filter shows its weakest panel, more hours are shared equally between panels, and an SNR goal needs the sum of each panel's hours.
+
+**Where.** The goals table (Library and Planning target pages): an **SNR** column (now, its range, what one more hour adds, and the SNR at the goal's hours), and an **SNR** goal mode (Hours · SNR · Match · None) whose hours feed Planning's need like the others. An SNR goal counts only when saved in the dashboard: one in a `target.json` is from the old modelled SNR and still reads as no goal.
+
+**Not built (yet):** tonight's or a planned night's SNR gain (the sky forecast is not good enough, see above); per-night transparency from the stars to narrow it; measuring every sub instead of 6 per night; masks per filter from the stack preview (the Crescent's OIII shell outside its Hα is still under-measured, §6.7); and valuing the night schedule's hours by the SNR they add.
 
 ---
 
