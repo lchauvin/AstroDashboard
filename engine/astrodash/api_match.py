@@ -116,22 +116,37 @@ class MatchService:
         return out
 
     @staticmethod
-    def _snr(nightly: dict[str | None, dict[str, dict[str, Any]]], hours: dict[tuple[str | None, str], dict[str, float]],
-             filt: str) -> list[dict[str, Any]]:
+    def _snr(nightly: dict[str | None, dict[str, Any]], hours: dict[tuple[str | None, str], dict[str, float]],
+             filt: str, mask_filters: dict[str, str] | None = None) -> list[dict[str, Any]]:
         """SNR so far per panel (one entry for a single field) in a filter: measured nights at their good hours,
-        the others at the average rate (match.snr_stats)."""
+        the others at the average rate (match.snr_stats). nightly: panel → {"ref": night → quality, "own": the same in
+        the filter's own outline, or None}. An emission line whose own outline disagrees carries it as "outline"
+        (match.with_outline), with the mask filter it was measured against; its low and high cover both."""
         panels = sorted({p for p, f in hours if f == filt} | set(nightly), key=lambda p: (p is not None, str(p)))
+
+        def rounded(st: dict[str, Any]) -> dict[str, Any]:
+            return {k: round(v, 6) if isinstance(v, float) else v for k, v in st.items()}
+
         out = []
         for panel in panels:
-            per_night = nightly.get(panel, {})
+            per = nightly.get(panel) or {}
+            ref, own = per.get("ref") or {}, per.get("own")
             hrs = hours.get((panel, filt), {})
-            measured = [{**x, "hours": hrs[n]} for n, x in per_night.items() if hrs.get(n, 0) > 0]
-            unmeasured = sum(h for n, h in hrs.items() if n not in per_night or hrs[n] <= 0)
+            measured = [{**x, "hours": hrs[n]} for n, x in ref.items() if hrs.get(n, 0) > 0]
+            unmeasured = sum(h for n, h in hrs.items() if n not in ref or hrs[n] <= 0)
             st = match.snr_stats(measured, unmeasured)
             if st is None:
                 out.append({"panel": panel, "snr": None, "unmeasuredHours": round(unmeasured, 4)})
-            else:
-                out.append({"panel": panel, **{k: round(v, 6) if isinstance(v, float) else v for k, v in st.items()}})
+                continue
+            if own:
+                own_st = match.snr_stats([{**own[n], "hours": hrs[n]} for n in ref if n in own and hrs.get(n, 0) > 0], unmeasured)
+                st = match.with_outline(st, own_st)
+            now = match.project_both(st, 0.0)
+            entry = {"panel": panel, **rounded({k: v for k, v in st.items() if k != "outline"}),
+                     "low": round(now["low"], 6), "high": round(now["high"], 6)}
+            if st.get("outline"):
+                entry["outline"] = {**rounded(st["outline"]), "maskFilter": (mask_filters or {}).get(panel or "")}
+            out.append(entry)
         return out
 
     def _plan(self, lib, rev: dict[str, Any], stamps: dict[tuple[str, str], tuple] | None = None) -> dict[str, Any]:
@@ -309,7 +324,7 @@ class MatchService:
             masks[panel or ""] = deepest
             for filt, summary in match.summarize(fs, deepest).items():
                 per_filter[filt].append((summary, summary["frames"]))
-                nightly[filt][panel] = summary["perNight"]
+                nightly[filt][panel] = {"ref": summary["perNight"], "own": summary.get("perNightOwn")}
         for filt, parts in per_filter.items():
             n = sum(w for _, w in parts)
             filters[filt] = {
@@ -345,7 +360,8 @@ class MatchService:
                 self._results[rev_id] = (sig, (result, nightly))
         # SNR so far: from the cached per-night quality and the good hours now (diagnostics may have changed them).
         hours = self._good_hours(rev, summaries)
-        filters = {f: {**x, "snr": self._snr(nightly.get(f, {}), hours, f)} for f, x in result["filters"].items()}
+        filters = {f: {**x, "snr": self._snr(nightly.get(f, {}), hours, f, result["maskFilter"])}
+                   for f, x in result["filters"].items()}
         return {"revisionId": rev_id, **result, "filters": filters, "analysedNights": plan["analysed"],
                 "unanalysedNights": plan["unanalysed"], "pending": bool(lights or flats), "job": job}
 

@@ -6,7 +6,8 @@ import { Save } from "lucide-react";
 
 import { hm } from "@/lib/format";
 import { goalStatus, type GoalStatus, type MatchRef } from "@/lib/planning/goals";
-import { fmtSnr, fmtSnrBounds, fmtSnrRange, hourGain, snrPending } from "@/lib/planning/measuredSnr";
+import { fmtSnr, fmtSnrBounds, fmtSnrRange, hourGain, outlineNote, snrPending } from "@/lib/planning/measuredSnr";
+import { FILTER_NAMES } from "@/lib/planning/rig";
 import type { FilterLetter } from "@/lib/planning/rig";
 import type { Goal, GoalMode, MatchFilter } from "@/lib/planning/types";
 import { FilterChip, StatusIcon, Tip } from "../ui";
@@ -345,6 +346,25 @@ function SnrCell({ st }: { st: GoalStatus }) {
         {now.panel ? ` · panel ${now.panel}` : ""} · 1 h more: {pctGain(hourGain(f))}
       </div>
       {st.snrAtGoal && st.goal?.mode !== "snr" ? <div className={styles.basis}>at goal: {fmtSnrRange(st.snrAtGoal)}</div> : null}
+      <OutlineNote st={st} />
     </div>
+  );
+}
+
+/** An emission line whose own outline disagrees with the clearest filter's: why the range is wide. */
+function OutlineNote({ st }: { st: GoalStatus }) {
+  if (st.snr.state !== "ok") return null;
+  const o = outlineNote(st.snr);
+  if (!o) return null;
+  const line = FILTER_NAMES[st.letter] ?? st.letter;
+  const mask = o.maskFilter ? (FILTER_NAMES[o.maskFilter] ?? o.maskFilter) : "the clearest filter";
+  const tip =
+    `Measured where ${mask} shows the nebula: ${fmtSnr(o.inMask)}. In the ${line}'s own outline: ${fmtSnr(o.inOwn)}. ` +
+    `The ${line} can lie elsewhere than the ${mask} (WR 134's OIII arc), but at this resolution its own outline can also ` +
+    `follow the star density or what is left of the gradient, so the range covers both and the figure stays the first.`;
+  return (
+    <Tip tip={tip} wide>
+      <span className={styles.basis}>depends on where the {line} lies</span>
+    </Tip>
   );
 }

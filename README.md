@@ -36,7 +36,10 @@ and they appear once this target has an analysed night in that filter (PLAN.md �
 filter's SNR so far (the nebula's mean contrast over one pixel's noise; one yardstick, not PixInsight's), with its 10–90 %
 range, what one more hour adds, and the SNR a goal's hours lead to. An **SNR** goal gives the good hours still needed, with
 a range, at the target's average hour so far. Nothing is modelled from catalogues: a filter shows "not measurable" when its
-subs disagree on the nebula (no brighter than what is left of the gradient), and a mosaic shows its weakest panel.
+subs disagree on the nebula (no brighter than what is left of the gradient), and a mosaic shows its weakest panel. OIII and
+SII (and Hα when another filter is the clearest) are also measured in their own outline; when it disagrees with the clearest
+filter's, the range covers both ("depends on where the OIII lies"), since a line can lie elsewhere but its own outline can
+also follow stars or gradient residue.
 `engine/scripts/validate_snr.py` checks the projections against your own nights. The moon-aware filter choice comes from how
 much the moon brightens each filter's sky.
 
@@ -170,5 +173,6 @@ file-mutating call outside the allow-list.
 cd engine; uv run pytest      # synthetic data root, never touches G:\
 cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner, plan-visibility and measured-SNR checks
 cd engine; uv run python scripts/validate_snr.py --out <folder>   # measured SNR against your nights (read-only, a DB copy)
+cd engine; uv run python scripts/check_masks.py --out <folder>    # each filter's own outline vs the clearest filter's, with pictures
 node --conditions react-server --import tsx scripts/smoke-plan.ts [YYYY-MM-DD]   # tonight's plan against the running engine
 ```

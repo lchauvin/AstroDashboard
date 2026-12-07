@@ -156,6 +156,21 @@ def cross_masks(imgs: list[np.ndarray]) -> tuple[Mask, list[Mask]]:
     return full, [odd if i % 2 == 0 else even for i in range(len(imgs))]
 
 
+def own_masks(frames: list[dict[str, Any]]) -> list[Mask]:
+    """A filter's own mask for each of its frames ({night, img}), always from other frames: from the filter's other
+    nights, or with one night only from the other half of its frames (cross_masks). So a frame's noise never picks
+    its own regions, and a night's gradient residue cannot confirm itself."""
+    nights = {f["night"] for f in frames}
+    if len(nights) >= 2:
+        by_night: dict[str, Mask | None] = {}
+        for n in nights:
+            others = [f["img"] for f in frames if f["night"] != n]
+            by_night[n] = target_mask(np.median(others, axis=0)) if len(others) >= 2 else None
+        if all(by_night.values()):
+            return [by_night[f["night"]] for f in frames]  # type: ignore[misc]
+    return cross_masks([f["img"] for f in frames])[1]
+
+
 def contrast(img: np.ndarray, mask: Mask) -> float:
     nebula, background = mask
     return float(img[nebula].mean() - img[background].mean())
@@ -168,10 +183,17 @@ def quality_per_hour(c: float, noise: float, exptime: float) -> float:
     return max(0.0, c) ** 2 / noise ** 2 * 3600.0 / exptime
 
 
+OUTLINE_FILTERS = ("H", "O", "S")   # emission lines: their nebula can lie outside the clearest filter's
+OUTLINE_MIN_FRAMES = 4
+
+
 def summarize(frames: list[dict[str, Any]], mask_filter: str) -> dict[str, dict[str, Any]]:
     """frames: {filter, night, img (calibrated, oriented), noise, exptime} → per filter.
 
-    The mask comes from `mask_filter`'s frames (cross masks for those, the full one for the rest).
+    The mask comes from `mask_filter`'s frames (cross masks for those, the full one for the rest). An emission line
+    other than the mask filter is also measured in its own outline (own_masks: "perNightOwn"), because its nebula
+    can lie elsewhere (WR 134's OIII arc); that outline can also follow star density or gradient residue, so it only
+    widens the range (snr_stats' caller), it never replaces the measurement.
     """
     by: dict[str, list[dict[str, Any]]] = {}
     for f in frames:
@@ -180,19 +202,27 @@ def summarize(frames: list[dict[str, Any]], mask_filter: str) -> dict[str, dict[
     out: dict[str, dict[str, Any]] = {}
     for filt, fs in by.items():
         masks = own if filt == mask_filter else [full] * len(fs)
-        cs = [contrast(f["img"], m) for f, m in zip(fs, masks)]
-        qs = [quality_per_hour(c, f["noise"], f["exptime"]) for f, c in zip(fs, cs)]
-        per_night: dict[str, list[tuple[float, float]]] = {}
-        for f, c, q in zip(fs, cs, qs):
-            per_night.setdefault(f["night"], []).append((q, c))
+        qs, per_night = _measured(fs, masks)
         out[filt] = {
             "qPerHour": round(float(np.mean(qs)), 5),
             "spread": round(float(np.std(qs) / np.mean(qs)), 3) if np.mean(qs) > 0 and len(qs) > 1 else None,
             "frames": len(fs),
             "nights": len(per_night),
-            "perNight": {n: night_quality(v) for n, v in per_night.items()},
+            "perNight": per_night,
         }
+        if filt != mask_filter and filt in OUTLINE_FILTERS and len(fs) >= OUTLINE_MIN_FRAMES:
+            out[filt]["perNightOwn"] = _measured(fs, own_masks(fs))[1]
     return out
+
+
+def _measured(fs: list[dict[str, Any]], masks: list[Mask]) -> tuple[list[float], dict[str, dict[str, Any]]]:
+    """Each frame's quality per hour in its mask, and per night (night_quality)."""
+    cs = [contrast(f["img"], m) for f, m in zip(fs, masks)]
+    qs = [quality_per_hour(c, f["noise"], f["exptime"]) for f, c in zip(fs, cs)]
+    per_night: dict[str, list[tuple[float, float]]] = {}
+    for f, c, q in zip(fs, cs, qs):
+        per_night.setdefault(f["night"], []).append((q, c))
+    return qs, {n: night_quality(v) for n, v in per_night.items()}
 
 
 # --------------------------------------------------------------------------- SNR so far, and after more hours
@@ -209,6 +239,7 @@ NIGHT_SIGMA = 0.40       # how much a night's quality per hour differs from the 
 NIGHT_SIGMA_WEIGHT = 3   # … worth this many nights of its own
 SAMPLE_SE = 0.25         # relative error of a night measured on a single sub
 DETECT_CV = 0.3          # measurable: the subs of a night agree on the nebula's contrast to this (median over nights)
+OUTLINE_TOLERANCE = 1.25 # the two outlines' quality may differ by this before the range covers both
 
 
 def night_quality(subs: list[tuple[float, float]]) -> dict[str, Any]:
@@ -287,3 +318,41 @@ def hours_to(st: dict[str, Any], snr: float) -> dict[str, float | None] | None:
         return hi
 
     return {"hours": max(0.0, (snr ** 2 - q_now) / st["rate"]), "low": solve("high"), "high": solve("low")}
+
+
+# --------------------------------------------------------------------------- where the line lies
+#
+# An emission line other than the clearest filter is measured twice: in the clearest filter's outline (the
+# measurement) and in its own (summarize's perNightOwn). When they differ by more than OUTLINE_TOLERANCE the
+# stats carry the other as "outline", and every range covers both (2026-12-07: WR 134's OIII is ×1.9 in its own
+# outline, the Soul's ×2.7 only because its own outline follows the star density; neither can be told apart here).
+
+def with_outline(st: dict[str, Any], own: dict[str, Any] | None) -> dict[str, Any]:
+    """st with `own` (the same filter's stats in its own outline) as "outline" when the two disagree."""
+    if own is None or st["qMeasured"] <= 0 or own["qMeasured"] <= 0:
+        return st
+    if abs(np.log(own["qMeasured"] / st["qMeasured"])) <= np.log(OUTLINE_TOLERANCE):
+        return st
+    return {**st, "outline": own}
+
+
+def project_both(st: dict[str, Any], extra_hours: float) -> dict[str, float]:
+    """project, its range widened to cover the other outline's when the two disagree (the figure stays st's)."""
+    p = project(st, extra_hours)
+    if st.get("outline"):
+        o = project(st["outline"], extra_hours)
+        p = {**p, "low": min(p["low"], o["low"]), "high": max(p["high"], o["high"])}
+    return p
+
+
+def hours_to_both(st: dict[str, Any], snr: float) -> dict[str, float | None] | None:
+    """hours_to, its range widened to cover the other outline's (fewest of the two to most; None beyond reach)."""
+    h = hours_to(st, snr)
+    if h is None or not st.get("outline"):
+        return h
+    o = hours_to(st["outline"], snr)
+    if o is None:
+        return {**h, "high": None}
+    low = [x for x in (h["low"], o["low"]) if x is not None]
+    return {**h, "low": min(low) if low else None,
+            "high": None if h["high"] is None or o["high"] is None else max(h["high"], o["high"])}

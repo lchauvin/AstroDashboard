@@ -247,7 +247,8 @@ Moves frames from the download folder into the library during the night (§5.1�
   - **None**: the filter is tracked with no goal.
 - **Measured SNR** per filter: the SNR so far with its 10–90 % range, what one more hour adds, and the SNR the goal's hours
   lead to. Measured from your subs, never from catalogues; "not measurable" when the nebula is no brighter than the gradient's
-  residue; a mosaic shows its weakest panel (§6.10).
+  residue; a mosaic shows its weakest panel; for OIII and SII, a range that covers both outlines when the line's own
+  outline disagrees with Hα's ("depends on where the OIII lies") (§6.10).
 - Flagged above a cap, beyond the season's usable hours, or when the two pixel scales differ.
 - Editable on both the Library and the Planning target pages.
 

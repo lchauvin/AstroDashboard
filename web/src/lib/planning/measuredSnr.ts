@@ -5,7 +5,9 @@
  * over subs like SNR², so the stack's SNR is √Σq: the nebula's mean contrast over one pixel's noise, at your pixel
  * scale. One yardstick for every target, not PixInsight's SNR. More hours are assumed to be like your past ones on
  * the target (its average quality per hour); the range (10th–90th percentile) comes from the sampling and from how
- * much the target's nights differ. `project` and `hoursTo` mirror match.py's `project` and `hours_to`, and
+ * much the target's nights differ. An emission line is also measured in its own outline (its nebula can lie
+ * elsewhere than the clearest filter's); when the two disagree by more than 25 % the range covers both, the figure
+ * staying the first (`projectBoth`, `hoursToBoth`). `project` and `hoursTo` mirror match.py's `project` and `hours_to`, and
  * scripts/verify-measured-snr.ts pins them to it. engine/scripts/validate_snr.py checked the ranges against your
  * nights (2026-12-06: projected from a target's first night, its final SNR fell in the range 79 % of the time).
  *
@@ -17,25 +19,27 @@ import type { MatchFilter, SnrPanel } from "./types";
 export const SNR_Z = 1.2816;
 export const HOURS_MAX = 10_000;
 
-/** A panel (or the single field) with at least one measured night. */
-export type SnrStats = Required<Omit<SnrPanel, "panel" | "snr" | "low" | "high" | "q" | "cv" | "hours">> & {
-  panel: string | null;
+/** One outline's stats for a panel (or the single field) with at least one measured night. */
+export type BaseStats = Required<Omit<SnrPanel, "panel" | "snr" | "low" | "high" | "q" | "cv" | "hours" | "outline">> & {
   snr: number;
   low: number;
   high: number;
   cv: number | null;
 };
 
+/** A panel's stats; `outline`: the same filter in its own outline, when that disagrees (an emission line). */
+export type SnrStats = BaseStats & { panel: string | null; outline?: (BaseStats & { maskFilter: string | null }) | null };
+
 export type SnrRange = { snr: number; low: number; high: number };
 export type HoursRange = { hours: number; low: number | null; high: number | null };
 
-function futureSigma(st: SnrStats, hours: number): number {
+function futureSigma(st: BaseStats, hours: number): number {
   const k = Math.max(1, hours / st.hoursPerNight);
   return st.sigma * Math.sqrt(1 / k + 1 / st.nights);
 }
 
 /** SNR with `extraHours` more good hours (and the unmeasured ones) at the average rate, and its range. */
-export function project(st: SnrStats, extraHours: number): SnrRange {
+export function project(st: BaseStats, extraHours: number): SnrRange {
   const later = st.unmeasuredHours + Math.max(0, extraHours);
   const q = st.qMeasured + st.rate * later;
   const sf = later > 0 ? SNR_Z * futureSigma(st, later) : 0;
@@ -47,7 +51,7 @@ export function project(st: SnrStats, extraHours: number): SnrRange {
 
 /** Good hours still needed to reach `snr` (0 once reached): fewest (the range's top reaches it) to most (its bottom
  * does); a bound beyond HOURS_MAX is null. Null for a rate of zero. */
-export function hoursTo(st: SnrStats, snr: number): HoursRange | null {
+export function hoursTo(st: BaseStats, snr: number): HoursRange | null {
   if (st.rate <= 0) return null;
   const qNow = st.qMeasured + st.rate * st.unmeasuredHours;
   const solve = (bound: "low" | "high"): number | null => {
@@ -63,6 +67,24 @@ export function hoursTo(st: SnrStats, snr: number): HoursRange | null {
     return hi;
   };
   return { hours: Math.max(0, (snr * snr - qNow) / st.rate), low: solve("high"), high: solve("low") };
+}
+
+/** `project`, its range widened to cover the other outline's when the two disagree (match.py `project_both`). */
+export function projectBoth(st: SnrStats, extraHours: number): SnrRange {
+  const p = project(st, extraHours);
+  if (!st.outline) return p;
+  const o = project(st.outline, extraHours);
+  return { snr: p.snr, low: Math.min(p.low, o.low), high: Math.max(p.high, o.high) };
+}
+
+/** `hoursTo`, its range widened to cover the other outline's (match.py `hours_to_both`). */
+export function hoursToBoth(st: SnrStats, snr: number): HoursRange | null {
+  const h = hoursTo(st, snr);
+  if (!h || !st.outline) return h;
+  const o = hoursTo(st.outline, snr);
+  if (!o) return { ...h, high: null };
+  const lows = [h.low, o.low].filter((x): x is number => x != null);
+  return { hours: h.hours, low: lows.length ? Math.min(...lows) : null, high: h.high == null || o.high == null ? null : Math.max(h.high, o.high) };
 }
 
 /** A filter's SNR state, over its panels (a single field has one). */
@@ -94,16 +116,24 @@ export type FilterRange = SnrRange & {
  * the figure. */
 export function projectFilter(f: Extract<FilterSnr, { state: "ok" }>, extraHours: number): FilterRange {
   const n = f.panels.length;
-  const each = f.panels.map((p) => ({ ...project(p, extraHours / n), panel: n > 1 ? p.panel : null }));
+  const each = f.panels.map((p) => ({ ...projectBoth(p, extraHours / n), panel: n > 1 ? p.panel : null }));
   return each.reduce((a, b) => (b.snr < a.snr ? b : a));
 }
 
 /** Good hours still needed for every panel to reach `snr` (a mosaic: the sum of each panel's). */
 export function hoursToFilter(f: Extract<FilterSnr, { state: "ok" }>, snr: number): HoursRange | null {
-  const each = f.panels.map((p) => hoursTo(p, snr));
+  const each = f.panels.map((p) => hoursToBoth(p, snr));
   if (each.some((h) => h == null)) return null;
   const sum = (k: "low" | "high") => (each.some((h) => h![k] == null) ? null : each.reduce((a, h) => a + h![k]!, 0));
   return { hours: each.reduce((a, h) => a + h!.hours, 0), low: sum("low"), high: sum("high") };
+}
+
+/** Where the filter's own outline disagrees with the clearest filter's (the weakest such panel): the SNR so far
+ * measured in each, for a note. Null when they agree. */
+export function outlineNote(f: Extract<FilterSnr, { state: "ok" }>): { maskFilter: string | null; inMask: number; inOwn: number } | null {
+  const p = f.panels.filter((x) => x.outline).sort((a, b) => a.snr - b.snr)[0];
+  if (!p?.outline) return null;
+  return { maskFilter: p.outline.maskFilter, inMask: project(p, 0).snr, inOwn: project(p.outline, 0).snr };
 }
 
 /** 21, 4.3, 0.52 (`extra`: one more digit). */

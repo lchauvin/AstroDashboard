@@ -173,7 +173,61 @@ def test_good_hours_per_panel_and_night():
     hours = MatchService._good_hours(svc, rev, summaries)
     assert hours[("1", "H")] == {"N1": pytest.approx(0.5), "N2": pytest.approx(1.0)}   # 2700 s kept, shared 2:1
     assert hours[("2", "H")] == {"N1": pytest.approx(0.25)}
-    out = MatchService._snr({"1": {"N1": {"rate": 8.0, "se": 0.0, "cv": 0.05, "subs": 6}}}, hours, "H")
+    out = MatchService._snr({"1": {"ref": {"N1": {"rate": 8.0, "se": 0.0, "cv": 0.05, "subs": 6}}, "own": None}}, hours, "H")
     p1, p2 = out
     assert p1["panel"] == "1" and p1["snr"] == pytest.approx((8 * 0.5 + 8 * 1.0) ** 0.5) and p1["unmeasuredHours"] == pytest.approx(1.0)
     assert p2 == {"panel": "2", "snr": None, "unmeasuredHours": 0.25}
+
+
+
+# --------------------------------------------------------------------------- where the line lies
+
+def _offset(amp: float, x0: float, seed: int) -> np.ndarray:
+    """A light whose nebula sits at x0 (a fraction of the width), elsewhere than _nebula's."""
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:H, 0:W]
+    neb = amp * np.exp(-(((x - W * x0) / 150) ** 2 + ((y - H * 0.5) / 150) ** 2))
+    return PEDESTAL + (600.0 + neb) * _vignetting() + rng.normal(0, 20.0, (H, W))
+
+
+def test_a_line_elsewhere_is_measured_in_its_own_outline_too():
+    flat = _flat()
+    frames = []
+    for i in range(8):
+        night = f"N{i // 4}"
+        cal = lambda raw: match.calibrated(match.bin_image(raw), flat, PEDESTAL, False)
+        frames.append({"filter": "H", "night": night, "img": cal(_light(40.0, seed=i)), "noise": 20.0, "exptime": 300.0})
+        frames.append({"filter": "O", "night": night, "img": cal(_offset(15.0, 0.3, 100 + i)), "noise": 20.0, "exptime": 300.0})
+        frames.append({"filter": "R", "night": night, "img": cal(_light(10.0, seed=200 + i)), "noise": 20.0, "exptime": 300.0})
+    out = match.summarize(frames, "H")
+    assert "perNightOwn" not in out["H"] and "perNightOwn" not in out["R"]      # the mask filter; not a line
+    rate = lambda per: np.mean([x["rate"] for x in per.values()])
+    assert rate(out["O"]["perNightOwn"]) > 3 * rate(out["O"]["perNight"])       # Hα's outline misses it
+
+
+def test_ranges_cover_both_outlines_when_they_disagree():
+    st = match.snr_stats(_nights([2.0, 2.0]))
+    same = match.with_outline(st, match.snr_stats(_nights([2.2, 2.2])))           # within 25 %: nothing changes
+    assert "outline" not in same and match.project_both(same, 5.0) == match.project(st, 5.0)
+    both = match.with_outline(st, match.snr_stats(_nights([4.0, 4.0])))
+    p, o = match.project_both(both, 5.0), match.project(both["outline"], 5.0)
+    assert p["snr"] == match.project(st, 5.0)["snr"] and p["high"] == pytest.approx(o["high"]) and p["low"] == match.project(st, 5.0)["low"]
+    h, ho = match.hours_to_both(both, 6.0), match.hours_to(both["outline"], 6.0)
+    assert h["hours"] == match.hours_to(st, 6.0)["hours"] and h["low"] == pytest.approx(ho["low"])
+    lower = match.with_outline(st, match.snr_stats(_nights([0.5, 0.5])))            # the other way: the bottom moves
+    assert match.project_both(lower, 5.0)["low"] < match.project(st, 5.0)["low"]
+    assert match.hours_to_both(lower, 6.0)["high"] > match.hours_to(st, 6.0)["high"]
+
+
+def test_snr_entries_carry_the_other_outline():
+    from astrodash.api_match import MatchService
+
+    night = lambda r: {"rate": r, "se": 0.0, "cv": 0.05, "subs": 6}
+    hours = {(None, "O"): {"N1": 2.0, "N2": 2.0}}
+    out = MatchService._snr({None: {"ref": {"N1": night(1.0), "N2": night(1.0)}, "own": {"N1": night(2.0), "N2": night(2.0)}}},
+                            hours, "O", {"": "H"})
+    (e,) = out
+    assert e["snr"] == pytest.approx(2.0) and e["outline"]["maskFilter"] == "H"
+    assert e["outline"]["snr"] == pytest.approx(8 ** 0.5) and e["high"] == pytest.approx(8 ** 0.5)
+    (plain,) = MatchService._snr({None: {"ref": {"N1": night(1.0), "N2": night(1.0)}, "own": None}}, hours, "O")
+    assert "outline" not in plain

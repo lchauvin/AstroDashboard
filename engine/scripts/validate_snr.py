@@ -111,11 +111,40 @@ def measure(cfg, cache, lib) -> tuple[list[dict[str, Any]], dict[tuple, float]]:
     for (rev, night, filt, rel), s in kept_s.items():
         hours[(rev, panels.get(rel), filt, night)] += s / 3600
     subs: list[dict[str, Any]] = []
+    for rev_id, panel, fs in calibrated_frames(cache, lib, svc, diag):
+        mf = match.mask_filter(fs)
+        masks = masks_for(fs, mf)
+        for f, m in zip(fs, masks):
+            d = f["diag"]
+            header = lib.light_headers.get(d["rel"]) or {}
+            session = lib.session(rev_id, f["night"]) or {}
+            t = parse_time(d.get("obs_time")) or parse_time(header.get("DATE-OBS"))
+            if t is not None and t.tzinfo is None:
+                t = t.replace(tzinfo=timezone.utc)
+            gi = cfg.gain_ignored(header.get("READOUTM"))
+            subs.append({
+                "id": f"{len(subs)}", "rev": rev_id, "panel": panel, "filter": f["filter"], "night": f["night"],
+                "maskFilter": mf, "exptime": f["exptime"], "noise": f["noise"], "scale": f["scale"],
+                "contrast": match.contrast(f["img"], m) if m is not None else None,
+                "sky": (d.get("background_median") or 0) - f["pedestal"],
+                "altitude": d.get("altitude_deg"),
+                "time": t.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if t else None,
+                "ra": _num(header.get("RA")), "dec": _num(header.get("DEC")),
+                "lat": (session.get("site") or [None, None])[0], "lon": (session.get("site") or [None, None])[1],
+                "camera": "|".join(str(x) for x in (header.get("INSTRUME"), header.get("READOUTM"),
+                                                   None if gi else header.get("GAIN"))),
+            })
+    return subs, hours
+
+
+def calibrated_frames(cache, lib, svc: MatchService, diag: dict[str, dict[str, Any]]):
+    """Per revision and mosaic panel: Match's sampled lights, binned, flat-fielded and gradient-removed as Match
+    measures them, each with its Diagnostics record ("diag"). Yields (revision, panel, frames)."""
     stamps = svc._stamps(cache.diagnostic_summaries())
     for rev_id, rev in lib.revisions.items():
         plan = svc._plan(lib, rev, stamps)
         known = cache.match_frames([f["path"] for f in plan["lights"]] + list(plan["flats"]))
-        frames = []
+        by_panel: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         for f in plan["lights"]:
             raw, flat = known.get(f["path"]), known.get(f["flat"]) if f["flat"] else None
             if not raw or raw[1] is None or not flat or flat[1] is None or f["pedestal"] is None:
@@ -123,35 +152,10 @@ def measure(cfg, cache, lib) -> tuple[list[dict[str, Any]], dict[tuple, float]]:
             img_raw, img_flat = match.from_bytes(raw[1]), match.from_bytes(flat[1])
             if img_raw.shape != img_flat.shape or f["path"] not in diag:
                 continue
-            frames.append({**f, "img": match.calibrated(img_raw, img_flat, f["pedestal"], f["flipped"]),
-                           "diag": diag[f["path"]]})
-        by_panel: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
-        for f in frames:
-            by_panel[f["panel"]].append(f)
+            by_panel[f["panel"]].append({**f, "img": match.calibrated(img_raw, img_flat, f["pedestal"], f["flipped"]),
+                                         "diag": diag[f["path"]]})
         for panel, fs in by_panel.items():
-            mf = match.mask_filter(fs)
-            masks = masks_for(fs, mf)
-            for f, m in zip(fs, masks):
-                d = f["diag"]
-                header = lib.light_headers.get(d["rel"]) or {}
-                session = lib.session(rev_id, f["night"]) or {}
-                t = parse_time(d.get("obs_time")) or parse_time(header.get("DATE-OBS"))
-                if t is not None and t.tzinfo is None:
-                    t = t.replace(tzinfo=timezone.utc)
-                gi = cfg.gain_ignored(header.get("READOUTM"))
-                subs.append({
-                    "id": f"{len(subs)}", "rev": rev_id, "panel": panel, "filter": f["filter"], "night": f["night"],
-                    "maskFilter": mf, "exptime": f["exptime"], "noise": f["noise"], "scale": f["scale"],
-                    "contrast": match.contrast(f["img"], m) if m is not None else None,
-                    "sky": (d.get("background_median") or 0) - f["pedestal"],
-                    "altitude": d.get("altitude_deg"),
-                    "time": t.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if t else None,
-                    "ra": _num(header.get("RA")), "dec": _num(header.get("DEC")),
-                    "lat": (session.get("site") or [None, None])[0], "lon": (session.get("site") or [None, None])[1],
-                    "camera": "|".join(str(x) for x in (header.get("INSTRUME"), header.get("READOUTM"),
-                                                       None if gi else header.get("GAIN"))),
-                })
-    return subs, hours
+            yield rev_id, panel, fs
 
 
 def masks_for(fs: list[dict[str, Any]], mask_filter: str) -> list[match.Mask | None]:

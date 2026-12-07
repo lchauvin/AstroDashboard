@@ -52,6 +52,11 @@ export type SnrPanel = {
   /** Median spread of the nebula's contrast between a night's subs; null under 3 subs a night. */
   cv?: number | null;
   measurable?: boolean;
+  /**
+   * An emission line measured in the clearest filter's outline (`maskFilter`), whose own outline gives a quality more
+   * than 25 % different: the same stats in its own outline. The figure stays the measurement; low and high cover both.
+   */
+  outline?: Omit<SnrPanel, "panel" | "outline"> & { maskFilter: string | null };
 };
 
 /** Engine `api_match.py`: the quality a target gathers per hour in one filter, measured from its subs. */
