@@ -1,0 +1,280 @@
+/*
+ * Style "Mission Control": a flight-deck HUD. A faint grid under deep blue-black
+ * (or pale blueprint by day), cyan accents, corner brackets drawn on every panel,
+ * bracketed navigation, square glowing controls (Chakra Petch / IBM Plex Sans /
+ * JetBrains Mono).
+ *
+ * Presentation only: same markup, same features; status and filter colours keep
+ * their meaning (filters keep the validated palette). Picked with ?style=mission
+ * (app/layout.tsx). Red night mode keeps dashboard-tokens.css's reds; the grid and
+ * brackets are mixed from the accent, so they turn dim red with it.
+ */
+
+/* ---- Shape, type and surface (every theme) ------------------------------ */
+:root[data-style="mission"] {
+  --font-heading: var(--font-chakra), "Chakra Petch", "Bahnschrift", system-ui, sans-serif;
+  --font-heading-weight: 600;
+  --font-body: var(--font-plex-sans), "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  --mc-line: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  --mc-grid: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  --mc-corner: var(--color-accent);
+  /* Corner brackets, painted as background layers so every card gets them. */
+  --mc-brackets:
+    linear-gradient(var(--mc-corner), var(--mc-corner)) top left / 12px 2px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) top left / 2px 12px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) top right / 12px 2px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) top right / 2px 12px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) bottom left / 12px 2px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) bottom left / 2px 12px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) bottom right / 12px 2px no-repeat,
+    linear-gradient(var(--mc-corner), var(--mc-corner)) bottom right / 2px 12px no-repeat;
+
+  --panel-fill: var(--mc-brackets), var(--mc-fill);
+  --panel-border: var(--mc-line);
+  --seg-divider: var(--mc-line);
+  --seg-active-fill: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  --seg-active-shadow: inset 0 -2px 0 var(--color-accent);
+  --row-hover: color-mix(in srgb, var(--color-accent) 10%, transparent);
+
+  --transition: 120ms linear;
+  accent-color: var(--color-accent);
+}
+
+/* ---- Light: blueprint daylight ------------------------------------------ */
+:root[data-style="mission"]:not([data-theme="dark"], [data-theme="night"]) {
+  --color-bg: #e7edf1;
+  --color-surface: #dbe4ea;
+  --color-text: #0b1e28;
+  --color-accent: #087a8a;
+  --color-accent-2: #3d55d6;
+  --color-divider: rgba(11, 30, 40, 0.15);
+
+  --color-neutral-100: #f4f8fa;
+  --color-neutral-200: #e3ebf0;
+  --color-neutral-300: #cbd7df;
+  --color-neutral-400: #a9b9c4;
+  --color-neutral-500: #8597a3;
+  --color-neutral-600: #5e717e;
+  --color-neutral-700: #415461;
+  --color-neutral-800: #2e3f49;
+  --color-neutral-900: #1b2a33;
+
+  --color-accent-100: #e3f6f8;
+  --color-accent-200: #c3ecf0;
+  --color-accent-300: #8fdbe3;
+  --color-accent-400: #52bfcc;
+  --color-accent-500: #1f9fae;
+  --color-accent-600: #0a8796;
+  --color-accent-700: #06606f;
+  --color-accent-800: #0b4e5a;
+  --color-accent-900: #0b343d;
+
+  --status-good: #0c9a52;
+  --status-warn: #d99500;
+  --status-serious: #dc6a2a;
+  --status-bad: #d22f42;
+
+  --mc-fill: rgba(247, 250, 252, 0.9);
+  --panel-shadow: 0 1px 0 rgba(11, 30, 40, 0.05), 0 12px 26px -20px rgba(11, 30, 40, 0.4);
+  --input-fill: #f7fafc;
+  --input-fill-solid: #f7fafc;
+  --header-bg: rgba(231, 237, 241, 0.86);
+
+  --shadow-sm: 0 1px 2px rgba(11, 30, 40, 0.12);
+  --shadow-md: 0 4px 14px rgba(11, 30, 40, 0.16);
+  --shadow-lg: 0 16px 38px rgba(11, 30, 40, 0.24);
+  --hatch: rgba(8, 122, 138, 0.45);
+  --mount: #04090d;
+}
+
+/* ---- Dark: deck at night ------------------------------------------------ */
+:root[data-style="mission"][data-theme="dark"] {
+  --color-bg: #060a10;
+  --color-surface: #0c131c;
+  --color-text: #d4e5ed;
+  --color-accent: #36d1e0;
+  --color-accent-2: #8aa2ff;
+  --color-divider: rgba(54, 209, 224, 0.14);
+  --color-neutral-500: #4d6774;
+  --color-neutral-600: #7d98a6;
+  --color-neutral-700: #a9c0cb;
+  --color-accent-400: #1b8592;
+  --color-accent-600: #22b3c3;
+  --color-accent-700: #82ebf3;
+
+  --status-good: #3ee08f;
+  --status-warn: #ffc04d;
+  --status-serious: #ff8f45;
+  --status-bad: #ff5468;
+
+  --mc-fill: rgba(10, 18, 27, 0.84);
+  --panel-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-accent) 10%, transparent), 0 18px 40px -22px rgba(0, 0, 0, 0.95);
+  --input-fill: rgba(3, 7, 11, 0.6);
+  --input-fill-solid: #08101a;
+  --header-bg: rgba(6, 10, 16, 0.82);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.65);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.8);
+  --hatch: rgba(54, 209, 224, 0.4);
+  --mount: #000;
+}
+
+/* ---- Night: the reds stay; grid and brackets dim with the accent -------- */
+:root[data-style="mission"][data-theme="night"] {
+  --mc-fill: color-mix(in srgb, var(--color-surface) 75%, transparent);
+  --mc-grid: color-mix(in srgb, var(--color-accent) 5%, transparent);
+  --mc-corner: color-mix(in srgb, var(--color-accent) 80%, transparent);
+  --panel-shadow: none;
+  --input-fill: transparent;
+  --input-fill-solid: var(--color-bg);
+  --header-bg: var(--color-bg);
+}
+
+/* ---- Ground: the grid --------------------------------------------------- */
+:root[data-style="mission"] body {
+  background:
+    linear-gradient(var(--mc-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--mc-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    radial-gradient(1200px 600px at 50% -15%, color-mix(in srgb, var(--color-accent) 12%, transparent), transparent 70%) no-repeat,
+    var(--color-bg);
+}
+:root[data-style="mission"][data-theme="night"] body {
+  background:
+    linear-gradient(var(--mc-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--mc-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--color-bg);
+}
+:root[data-style="mission"] ::selection {
+  background: color-mix(in srgb, var(--color-accent) 32%, transparent);
+}
+
+/* ---- Header: a glowing rail, bracketed navigation ----------------------- */
+:root[data-style="mission"] body > header {
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--mc-line);
+  border-image: linear-gradient(90deg, transparent, var(--color-accent) 25%, var(--color-accent) 75%, transparent) 1;
+  box-shadow: 0 1px 22px -10px color-mix(in srgb, var(--color-accent) 70%, transparent);
+}
+:root[data-style="mission"][data-theme="night"] body > header {
+  box-shadow: none;
+}
+:root[data-style="mission"] body > header > div > a:first-child > span:first-of-type {
+  font-size: 21px;
+  letter-spacing: 0.22em;
+}
+:root[data-style="mission"] body > header > div > a:first-child > span:last-of-type {
+  color: var(--color-accent);
+}
+:root[data-style="mission"] body > header > div > a:first-child > span:last-of-type::before {
+  content: "// ";
+}
+:root[data-style="mission"] body > header nav > a:not([aria-label]) {
+  font: 500 12px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  padding-bottom: 4px;
+}
+/* Brackets on every section link, shown on the current one: no shift between pages. */
+:root[data-style="mission"] body > header nav > a:not([aria-label])::before,
+:root[data-style="mission"] body > header nav > a:not([aria-label])::after {
+  color: var(--color-accent);
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+:root[data-style="mission"] body > header nav > a:not([aria-label])::before {
+  content: "[";
+  margin-right: 6px;
+}
+:root[data-style="mission"] body > header nav > a:not([aria-label])::after {
+  content: "]";
+  margin-left: 6px;
+}
+:root[data-style="mission"] body > header nav > a[aria-current="page"]:not([aria-label]) {
+  color: var(--color-accent-700);
+  border-bottom-color: transparent;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+:root[data-style="mission"] body > header nav > a[aria-current="page"]:not([aria-label])::before,
+:root[data-style="mission"] body > header nav > a[aria-current="page"]:not([aria-label])::after {
+  opacity: 1;
+}
+
+/* ---- Type --------------------------------------------------------------- */
+:root[data-style="mission"] h1 {
+  letter-spacing: 0.05em;
+  text-shadow: 0 0 28px color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+:root[data-style="mission"] .section-title {
+  padding-left: 10px;
+  border-left: 3px solid var(--color-accent);
+  font-size: 19px;
+  letter-spacing: 0.18em;
+  color: var(--color-accent-700);
+}
+:root[data-style="mission"] .eyebrow {
+  letter-spacing: 0.18em;
+  color: color-mix(in srgb, var(--color-accent) 70%, var(--color-text));
+}
+
+/* ---- Controls: square, outlined, glowing -------------------------------- */
+:root[data-style="mission"] .button {
+  letter-spacing: 0.14em;
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+  color: var(--color-accent-700);
+  transition: border-color var(--transition), color var(--transition), box-shadow var(--transition), background-color var(--transition);
+}
+:root[data-style="mission"] .button:hover {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 11%, transparent);
+  color: var(--color-text);
+  box-shadow: 0 0 16px -4px color-mix(in srgb, var(--color-accent) 70%, transparent);
+}
+:root[data-style="mission"]:not([data-theme="night"]) .button-primary,
+:root[data-style="mission"]:not([data-theme="night"]) .button-primary:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+}
+:root[data-style="mission"]:not([data-theme="night"]) .button-primary:hover {
+  box-shadow: 0 0 20px -2px color-mix(in srgb, var(--color-accent) 75%, transparent);
+}
+:root[data-style="mission"][data-theme="night"] .button:hover {
+  box-shadow: none;
+}
+
+/* ---- Tables: a header strip and banded rows ----------------------------- */
+:root[data-style="mission"] .table th {
+  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  color: color-mix(in srgb, var(--color-accent) 65%, var(--color-text));
+  border-bottom-color: var(--mc-line);
+}
+:root[data-style="mission"] .table td {
+  border-bottom-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+:root[data-style="mission"] .table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
+}
+:root[data-style="mission"] .table tbody tr:hover {
+  background: var(--row-hover);
+}
+
+/* ---- Frames: the brackets above replace the `+` marks -------------------- */
+:root[data-style="mission"] .mk {
+  display: none;
+}
+
+/* ---- Phones: less tracking on the wordmark, so the nav keeps its room --- */
+@media (max-width: 720px) {
+  :root[data-style="mission"] body > header > div > a:first-child > span:first-of-type {
+    font-size: 18px;
+    letter-spacing: 0.1em;
+  }
+  :root[data-style="mission"] body > header nav > a:not([aria-label])::before,
+  :root[data-style="mission"] body > header nav > a:not([aria-label])::after {
+    display: none;
+  }
+}

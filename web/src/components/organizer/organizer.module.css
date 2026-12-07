@@ -75,6 +75,7 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--color-text);
+  border-radius: var(--radius-control);
 }
 
 .action:hover:not(:disabled) {
@@ -146,6 +147,7 @@
 .id {
   padding: 1px 6px;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-chip);
 }
 
 .input {
@@ -153,10 +155,10 @@
   max-width: 420px;
   padding: 0 10px;
   border: 1px solid var(--color-divider);
-  background: transparent;
+  background: var(--input-fill);
   color: var(--color-text);
   font: 400 14px var(--font-mono);
-  border-radius: 0;
+  border-radius: var(--radius-control);
 }
 
 .input:focus {

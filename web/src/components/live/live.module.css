@@ -16,6 +16,8 @@
 .tabs {
   display: inline-flex;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .tab {
@@ -27,7 +29,8 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
 }
 
 .tab:last-child {
@@ -36,7 +39,8 @@
 
 .tabOn {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 .conns {
@@ -298,6 +302,7 @@
   text-transform: uppercase;
   cursor: pointer;
   transition: color var(--transition), border-color var(--transition);
+  border-radius: var(--radius-control);
 }
 
 .primaryBtn:disabled {
@@ -343,6 +348,7 @@
   border: 1px solid var(--color-divider);
   background: var(--color-bg);
   outline: none;
+  border-radius: var(--radius-panel);
 }
 
 .modalHead {
@@ -822,6 +828,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .seg button {
@@ -830,7 +838,8 @@
   font: 400 10px/1 var(--font-mono);
   letter-spacing: 0.06em;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
 }
 
 .seg button:last-child {
@@ -839,7 +848,8 @@
 
 .seg .segOn {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 .segGap {
@@ -973,10 +983,10 @@
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--color-divider);
-  background: var(--color-bg);
+  background: var(--input-fill-solid);
   color: var(--color-text);
   font: 400 13px var(--font-mono);
-  border-radius: 0;
+  border-radius: var(--radius-control);
   width: 100%;
 }
 
@@ -1158,6 +1168,8 @@
 .modes {
   display: inline-flex;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .mode {
@@ -1167,7 +1179,8 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
 }
 
 .mode:last-child {
@@ -1176,7 +1189,8 @@
 
 .modeOn {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 .confirmBox {
@@ -1244,10 +1258,10 @@
 .select {
   height: 30px;
   border: 1px solid var(--color-divider);
-  background: var(--color-bg);
+  background: var(--input-fill-solid);
   color: var(--color-text);
   font: inherit;
-  border-radius: 0;
+  border-radius: var(--radius-control);
   max-width: 340px;
 }
 

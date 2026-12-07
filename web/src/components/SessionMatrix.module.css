@@ -233,6 +233,7 @@
   font: 400 11.5px/1.45 var(--font-body);
   color: var(--text-secondary);
   white-space: normal;
+  border-radius: var(--radius-control);
 }
 
 .centerConfirm .mono {
@@ -262,6 +263,7 @@
   font: 400 13px/1.5 var(--font-body);
   color: var(--text-secondary);
   text-align: left;
+  border-radius: var(--radius-panel);
 }
 
 .centerModal h3 {

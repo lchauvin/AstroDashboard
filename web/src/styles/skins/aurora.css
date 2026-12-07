@@ -1,0 +1,275 @@
+/*
+ * Style "Aurora": soft and modern. Rounded white cards on a cool ground lit by an
+ * indigo/teal glow, a frosted header, pill navigation, sentence-case headings
+ * (Plus Jakarta Sans / Inter / Geist Mono).
+ *
+ * Presentation only: same markup, same features; status and filter colours keep
+ * their meaning (filters keep the validated palette). Picked with ?style=aurora
+ * (app/layout.tsx). Light and dark have their own palettes; red night mode keeps
+ * dashboard-tokens.css's reds and only tones this style's surfaces down.
+ */
+
+/* ---- Shape, type and surface (every theme) ------------------------------ */
+:root[data-style="aurora"] {
+  --font-heading: var(--font-jakarta), "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
+  --font-heading-weight: 700;
+  --font-body: var(--font-inter), "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-panel: 16px;
+  --radius-control: 10px;
+  --radius-chip: 999px;
+  --radius-media: 8px;
+
+  --panel-border: color-mix(in srgb, var(--color-text) 7%, transparent);
+  --seg-pad: 3px;
+  --seg-divider: transparent;
+  --seg-item-radius: 7px;
+  --seg-active-fill: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  --seg-active-shadow: none;
+  --row-hover: color-mix(in srgb, var(--color-accent) 7%, transparent);
+
+  --transition: 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  accent-color: var(--color-accent);
+}
+
+/* ---- Light -------------------------------------------------------------- */
+:root[data-style="aurora"]:not([data-theme="dark"], [data-theme="night"]) {
+  --color-bg: #f4f5fb;
+  --color-surface: #eceef8;
+  --color-text: #1a1c2b;
+  --color-accent: #5b54e8;
+  --color-accent-2: #0ea5a0;
+  --color-divider: rgba(26, 28, 43, 0.1);
+
+  --color-neutral-100: #f6f7fb;
+  --color-neutral-200: #e8eaf3;
+  --color-neutral-300: #d5d8e5;
+  --color-neutral-400: #b4b8cb;
+  --color-neutral-500: #9196ad;
+  --color-neutral-600: #696e88;
+  --color-neutral-700: #4d526d;
+  --color-neutral-800: #363a52;
+  --color-neutral-900: #24273a;
+
+  --color-accent-100: #eff0ff;
+  --color-accent-200: #e0e2ff;
+  --color-accent-300: #c5c7ff;
+  --color-accent-400: #a3a4fa;
+  --color-accent-500: #7d7cf3;
+  --color-accent-600: #5b54e8;
+  --color-accent-700: #4639c9;
+  --color-accent-800: #372ea1;
+  --color-accent-900: #272270;
+
+  --status-good: #13a150;
+  --status-warn: #f2a516;
+  --status-serious: #ef7a3d;
+  --status-bad: #e3434d;
+
+  --panel-fill: #ffffff;
+  --panel-shadow: 0 1px 2px rgba(24, 26, 56, 0.05), 0 8px 24px -12px rgba(24, 26, 56, 0.16);
+  --input-fill: #ffffff;
+  --input-fill-solid: #ffffff;
+  --header-bg: rgba(244, 245, 251, 0.72);
+  --aur-primary: linear-gradient(135deg, #7470f5 0%, #5b54e8 55%, #4a3fd6 100%);
+  --aur-glow: 14%;
+  --aur-glow-2: 12%;
+
+  --shadow-sm: 0 1px 2px rgba(24, 26, 56, 0.08);
+  --shadow-md: 0 6px 18px -4px rgba(24, 26, 56, 0.16);
+  --shadow-lg: 0 18px 44px -12px rgba(24, 26, 56, 0.26);
+  --hatch: rgba(91, 84, 232, 0.45);
+  --mount: #0e1022;
+}
+
+/* ---- Dark --------------------------------------------------------------- */
+:root[data-style="aurora"][data-theme="dark"] {
+  --color-bg: #0b0d18;
+  --color-surface: #151829;
+  --color-text: #e7e9f6;
+  --color-accent: #8f8bff;
+  --color-accent-2: #34d3c0;
+  --color-divider: rgba(231, 233, 246, 0.09);
+  --color-neutral-500: #686d8c;
+  --color-neutral-600: #9196b2;
+  --color-neutral-700: #b7bbd2;
+  --color-accent-400: #5d58d8;
+  --color-accent-600: #7d79f5;
+  --color-accent-700: #bdbaff;
+
+  --status-good: #3fcf7a;
+  --status-warn: #f7b955;
+  --status-serious: #f58a52;
+  --status-bad: #f2616a;
+
+  --panel-fill: rgba(21, 24, 43, 0.82);
+  --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 14px 34px -18px rgba(0, 0, 0, 0.75);
+  --input-fill: rgba(255, 255, 255, 0.035);
+  --input-fill-solid: #151829;
+  --header-bg: rgba(11, 13, 24, 0.7);
+  --aur-primary: linear-gradient(135deg, #7d76ff 0%, #6359ef 55%, #5246d8 100%);
+  --aur-glow: 24%;
+  --aur-glow-2: 16%;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 8px 22px -6px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 22px 50px -12px rgba(0, 0, 0, 0.75);
+  --hatch: rgba(143, 139, 255, 0.45);
+  --mount: #05060d;
+}
+
+/* ---- Night: the reds stay; surfaces go flat and dim --------------------- */
+:root[data-style="aurora"][data-theme="night"] {
+  --panel-fill: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  --panel-shadow: none;
+  --input-fill: transparent;
+  --input-fill-solid: var(--color-bg);
+  --header-bg: var(--color-bg);
+  --aur-primary: var(--color-accent);
+}
+
+/* ---- Ground ------------------------------------------------------------- */
+:root[data-style="aurora"] body {
+  background:
+    radial-gradient(1100px 520px at 6% -8%, color-mix(in srgb, var(--color-accent) var(--aur-glow), transparent), transparent 62%) no-repeat,
+    radial-gradient(900px 460px at 96% -6%, color-mix(in srgb, var(--color-accent-2) var(--aur-glow-2), transparent), transparent 60%) no-repeat,
+    var(--color-bg);
+}
+:root[data-style="aurora"][data-theme="night"] body {
+  background: var(--color-bg);
+}
+:root[data-style="aurora"] ::selection {
+  background: color-mix(in srgb, var(--color-accent) 26%, transparent);
+}
+
+/* ---- Header: frosted, pill navigation ----------------------------------- */
+:root[data-style="aurora"] body > header {
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  border-bottom-color: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+:root[data-style="aurora"] body > header > div > a:first-child > span:first-of-type {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: none;
+}
+:root[data-style="aurora"] body > header > div > a:first-child > span:last-of-type {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-accent-700);
+  font: 600 9.5px/1 var(--font-body);
+  letter-spacing: 0.08em;
+}
+:root[data-style="aurora"] body > header nav {
+  gap: 4px;
+}
+:root[data-style="aurora"] body > header nav > a:not([aria-label]) {
+  padding: 8px 14px;
+  border-bottom: 0;
+  border-radius: 999px;
+  font: 500 14px/1 var(--font-body);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
+  transition: background-color var(--transition), color var(--transition);
+}
+:root[data-style="aurora"] body > header nav > a:not([aria-label]):hover {
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  color: var(--color-text);
+}
+:root[data-style="aurora"] body > header nav > a[aria-current="page"]:not([aria-label]) {
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  color: var(--color-accent-700);
+}
+:root[data-style="aurora"] body > header nav > :is(a[aria-label], button),
+:root[data-style="aurora"] body > header nav > div > button {
+  border-radius: 10px;
+}
+:root[data-style="aurora"] body > header nav > span[aria-hidden="true"] {
+  margin: 0 8px;
+}
+
+/* ---- Type --------------------------------------------------------------- */
+:root[data-style="aurora"] h1 {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  text-transform: none;
+}
+:root[data-style="aurora"] h1 * {
+  letter-spacing: -0.015em;
+  text-transform: none;
+}
+:root[data-style="aurora"] .section-title {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-transform: none;
+}
+:root[data-style="aurora"] .eyebrow {
+  font: 600 10.5px/1.2 var(--font-body);
+  letter-spacing: 0.09em;
+}
+
+/* ---- Controls ----------------------------------------------------------- */
+:root[data-style="aurora"] .button {
+  height: 34px;
+  padding: 0 15px;
+  font: 600 11px/1 var(--font-body);
+  letter-spacing: 0.06em;
+  background: var(--panel-fill);
+  border-color: color-mix(in srgb, var(--color-text) 12%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 7%, transparent);
+  transition: border-color var(--transition), color var(--transition), box-shadow var(--transition);
+}
+:root[data-style="aurora"] .button:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  color: var(--color-accent-700);
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+:root[data-style="aurora"] .button-primary,
+:root[data-style="aurora"] .button-primary:hover {
+  background: var(--aur-primary);
+  border-color: transparent;
+  color: #fff;
+}
+:root[data-style="aurora"] .button-primary {
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--color-accent) 75%, transparent);
+}
+:root[data-style="aurora"] .button-primary:hover {
+  filter: brightness(1.07);
+}
+:root[data-style="aurora"][data-theme="night"] .button-primary {
+  box-shadow: none;
+}
+
+/* ---- Tables ------------------------------------------------------------- */
+:root[data-style="aurora"] .table th {
+  font: 600 10.5px/1.2 var(--font-body);
+  letter-spacing: 0.07em;
+  border-bottom-color: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+:root[data-style="aurora"] .table td {
+  border-bottom-color: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+/* ---- Frames: rounded cards carry no registration marks ------------------ */
+:root[data-style="aurora"] .mk {
+  display: none;
+}
+
+/* ---- Phones: a tighter wordmark and pills, so the nav keeps its room ---- */
+@media (max-width: 720px) {
+  :root[data-style="aurora"] body > header > div > a:first-child > span:first-of-type {
+    font-size: 18px;
+  }
+  :root[data-style="aurora"] body > header nav > a:not([aria-label]) {
+    padding: 7px 10px;
+    font-size: 13.5px;
+  }
+}

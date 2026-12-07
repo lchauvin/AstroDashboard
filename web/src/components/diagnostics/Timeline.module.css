@@ -16,7 +16,7 @@
 .metric select {
   height: 30px;
   border: 1px solid var(--color-divider);
-  background: var(--color-bg);
+  background: var(--input-fill-solid);
   padding: 0 8px;
   font-size: 13.5px;
 }
@@ -103,6 +103,7 @@
   box-shadow: var(--shadow-md);
   font: 400 12px/1.45 var(--font-body);
   pointer-events: none;
+  border-radius: var(--radius-control);
 }
 
 .flip {

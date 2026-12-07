@@ -24,11 +24,11 @@
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--color-divider);
-  background: transparent;
+  background: var(--input-fill);
   color: var(--color-text);
   font-size: 14.5px;
   font-family: inherit;
-  border-radius: 0;
+  border-radius: var(--radius-control);
 }
 
 .input:focus {
@@ -258,11 +258,14 @@ select.input {
 
 .night {
   padding: 10px 12px;
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--panel-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-height: 112px;
+  border-radius: var(--radius-panel);
+  background: var(--panel-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .nightToday {

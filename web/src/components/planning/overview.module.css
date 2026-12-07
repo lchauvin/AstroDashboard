@@ -61,12 +61,15 @@
 }
 
 .card {
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--panel-border);
   padding: 20px 22px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  border-radius: var(--radius-panel);
+  background: var(--panel-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .cardMain {
@@ -130,13 +133,16 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--panel-border);
   border-top: 3px solid var(--level);
   color: inherit;
   text-decoration: none;
   /* The tooltip wrapper is a flex row: fill it, so every tile is as wide as its column. */
   flex: 1;
   min-width: 0;
+  border-radius: var(--radius-panel);
+  background: var(--panel-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .tile:hover,
@@ -284,6 +290,7 @@
   color: var(--color-text);
   border: 1px solid var(--status-warn);
   background: color-mix(in srgb, var(--status-warn) 14%, transparent);
+  border-radius: var(--radius-chip);
 }
 
 .dew svg {

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { EngineNotice } from "@/components/EngineNotice";
+import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { LibrarySettings, type LibraryRoot } from "@/components/settings/LibrarySettings";
 import { LiveIngestSettings, type LiveConn } from "@/components/settings/LiveIngestSettings";
 import { NotifySettings } from "@/components/settings/NotifySettings";
@@ -25,6 +26,7 @@ const TABS = [
   { id: "library", label: "Library" },
   { id: "live", label: "Live · Ingest" },
   { id: "notify", label: "Notifications" },
+  { id: "appearance", label: "Appearance" },
 ] as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
@@ -55,7 +57,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         ))}
       </nav>
 
-      {!data.ok ? (
+      {tab === "appearance" ? (
+        // Kept in the browser: works with the engine down.
+        <AppearanceSettings />
+      ) : !data.ok ? (
         <EngineNotice reason={data.reason} message={data.message} />
       ) : tab === "sites" ? (
         <SitesManager

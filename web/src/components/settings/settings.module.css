@@ -2,6 +2,8 @@
   display: inline-flex;
   border: 1px solid var(--color-divider);
   margin-bottom: 26px;
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .tab {
@@ -13,7 +15,8 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
   text-decoration: none;
 }
 
@@ -23,7 +26,8 @@
 
 .tabOn {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 /* ------------------------------------------------------------ sites */
@@ -170,11 +174,11 @@
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--color-divider);
-  background: transparent;
+  background: var(--input-fill);
   color: var(--color-text);
   font-size: 14px;
   font-family: inherit;
-  border-radius: 0;
+  border-radius: var(--radius-control);
 }
 
 .inputSmall {
@@ -434,5 +438,125 @@
   .switch input,
   .switch input::before {
     transition: none;
+  }
+}
+
+/* ---- Appearance: the style picker -------------------------------------- */
+.styleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.styleCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 12px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  background: var(--panel-fill);
+  box-shadow: var(--panel-shadow);
+  cursor: pointer;
+  transition: border-color var(--transition);
+}
+
+.styleCard:hover {
+  border-color: var(--text-muted);
+}
+
+.styleCardOn,
+.styleCardOn:hover {
+  border-color: var(--color-accent);
+  box-shadow: var(--panel-shadow), inset 0 0 0 1px var(--color-accent);
+}
+
+/* The radio itself is visually hidden: its keyboard focus shows on the card. */
+.styleCard:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.stylePreview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 92px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-media);
+  overflow: hidden;
+}
+
+.pvHalf {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px;
+  background: var(--pv-bg);
+}
+
+.pvCard {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  background: var(--pv-panel);
+  border: 1px solid var(--pv-border);
+  border-radius: var(--pv-radius);
+}
+
+.pvTitle {
+  width: 58%;
+  height: 6px;
+  background: var(--pv-text);
+}
+
+.pvLine {
+  width: 86%;
+  height: 4px;
+  background: var(--pv-muted);
+  opacity: 0.55;
+}
+
+.pvAccent {
+  width: 42%;
+  height: 8px;
+  margin-top: 2px;
+  background: var(--pv-accent);
+  border-radius: var(--pv-radius);
+}
+
+.styleHead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.styleName {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--color-text);
+}
+
+.styleInUse {
+  margin-left: auto;
+  font: 400 9.5px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--status-good);
+}
+
+/* Phones: the section tabs scroll sideways (like the header's nav) instead of running off the page. */
+@media (max-width: 720px) {
+  .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .tab {
+    flex: none;
+    white-space: nowrap;
   }
 }

@@ -46,6 +46,7 @@
   border: 1px solid var(--color-divider);
   font-size: 13px;
   color: var(--text-secondary);
+  border-radius: var(--radius-control);
 }
 
 .chip:hover {
@@ -188,8 +189,11 @@
   gap: 8px 14px;
   padding: 10px 12px;
   margin-bottom: 16px;
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--panel-border);
   font-size: 13.5px;
+  border-radius: var(--radius-panel);
+  background: var(--panel-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .progress {

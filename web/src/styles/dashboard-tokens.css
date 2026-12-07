@@ -30,6 +30,24 @@
   --bar-track: color-mix(in srgb, var(--color-text) 6%, transparent);
   --hatch-bg: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 7px);
 
+  /* Shape and surface. These defaults are the Industry look (square corners,
+     unfilled hairline frames); the alternative styles in skins/ override them.
+     Modules read them on their cards, dialogs, controls and segmented groups. */
+  --radius-panel: 0; /* framed objects, cards, tiles, dialogs, menus */
+  --radius-control: 0; /* buttons, inputs, selects, segmented groups, tooltips */
+  --radius-chip: 0; /* badges and status tags */
+  --radius-media: 0; /* thumbnails and previews */
+  --panel-border: var(--color-divider);
+  --panel-shadow: none;
+  --input-fill: transparent;
+  --input-fill-solid: var(--color-bg); /* selects that must stay opaque */
+  --header-bg: var(--color-bg);
+  --seg-pad: 0; /* inner padding of a segmented group */
+  --seg-divider: var(--color-divider); /* rule between two segments */
+  --seg-item-radius: 0;
+  --seg-active-fill: transparent;
+  --seg-active-shadow: inset 0 -2px 0 var(--color-accent);
+
   color-scheme: light;
 }
 

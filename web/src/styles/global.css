@@ -1,5 +1,9 @@
 @import "./tokens.css";
 @import "./dashboard-tokens.css";
+/* Alternative styles, each scoped to html[data-style="…"] (picked with ?style=…, see app/layout.tsx). */
+@import "./skins/aurora.css";
+@import "./skins/almanac.css";
+@import "./skins/mission.css";
 
 *,
 *::before,
@@ -138,8 +142,10 @@ select {
 /* A framed object: hairline border, no fill, registration marks at the corners. */
 .framed {
   position: relative;
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--panel-border);
   background: var(--panel-fill);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--panel-shadow);
 }
 
 .section-title {
@@ -162,6 +168,7 @@ select {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
   color: var(--color-text);
   transition: border-color var(--transition), color var(--transition);
 }

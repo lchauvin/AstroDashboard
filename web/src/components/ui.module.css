@@ -51,6 +51,7 @@
   pointer-events: none;
   /* Hidden tooltips stay out of layout, so one near the right edge cannot widen the page. */
   display: none;
+  border-radius: var(--radius-control);
 }
 
 .tipLeft > .tipBox {
@@ -83,6 +84,7 @@
   text-transform: uppercase;
   border: 1px solid var(--color-divider);
   white-space: nowrap;
+  border-radius: var(--radius-chip);
 }
 
 .badge_neutral {

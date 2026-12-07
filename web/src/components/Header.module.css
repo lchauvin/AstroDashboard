@@ -2,7 +2,7 @@
   position: sticky;
   top: 0;
   z-index: 5;
-  background: var(--color-bg);
+  background: var(--header-bg);
   border-bottom: 1px solid var(--color-divider);
 }
 

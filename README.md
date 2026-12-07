@@ -152,6 +152,15 @@ To get tonight's Planning verdict on your phone, set a topic in Settings → Not
 **ntfy** app, then run `scripts\install-notify-task.ps1` once: a scheduled task checks at 15:00 and 19:30 (the dashboard has
 to be running) and notifies only for good nights, with an update if the verdict changes. Runs are logged in `var\notify.log`.
 
+**Styles** (Settings → Appearance): the original look (*Industry*, the default) or one of three alternative
+presentations, each with its own light and dark palette: *Aurora* (soft and modern: rounded white cards, frosted header,
+indigo/teal), *Almanac* (a printed observing log: paper and ink, serif type, double-rule frames; walnut and brass in dark),
+*Mission Control* (a HUD: grid ground, cyan corner brackets, monospace labels). The choice applies at once and is kept in
+the browser, like the theme: the header's theme button still cycles light → dark → red night mode, which stays red in
+every style. `?style=aurora|almanac|mission|default` in any URL picks one too. They change only CSS:
+`web/src/styles/skins/` overrides the shape and surface tokens in `dashboard-tokens.css` (corner radii, panel fill and
+shadow, segmented-control states), whose defaults are the original look; the list lives in `web/src/lib/appearance.ts`.
+
 ## Data safety
 
 The engine never writes to the data root, with one bounded exception: auto-ingest in **Auto** mode moves finished

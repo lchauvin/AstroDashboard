@@ -15,6 +15,8 @@
   border: 1px solid var(--color-divider);
   color: var(--text-muted);
   min-width: 220px;
+  border-radius: var(--radius-control);
+  background: var(--input-fill);
 }
 
 .search:focus-within {
@@ -33,6 +35,8 @@
 .presets {
   display: inline-flex;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .preset {
@@ -42,7 +46,8 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
 }
 
 .preset:last-child {
@@ -55,7 +60,8 @@
 
 .presetActive {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 .sort {
@@ -68,7 +74,7 @@
 .sort select {
   height: 32px;
   border: 1px solid var(--color-divider);
-  background: var(--color-bg);
+  background: var(--input-fill-solid);
   padding: 0 8px;
   font-size: 14px;
 }
@@ -93,6 +99,7 @@
   height: 44px;
   object-fit: cover;
   background: var(--mount);
+  border-radius: var(--radius-media);
 }
 
 .thumbEmpty {

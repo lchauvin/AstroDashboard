@@ -8,6 +8,8 @@
 .modes {
   display: inline-flex;
   border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  padding: var(--seg-pad);
 }
 
 .mode {
@@ -17,7 +19,8 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  border-right: 1px solid var(--color-divider);
+  border-right: 1px solid var(--seg-divider);
+  border-radius: var(--seg-item-radius);
 }
 
 .mode:last-child {
@@ -30,7 +33,8 @@
 
 .modeOn {
   color: var(--color-text);
-  box-shadow: inset 0 -2px 0 var(--color-accent);
+  box-shadow: var(--seg-active-shadow);
+  background: var(--seg-active-fill);
 }
 
 .input {
@@ -38,11 +42,11 @@
   height: 28px;
   padding: 0 6px;
   border: 1px solid var(--color-divider);
-  background: transparent;
+  background: var(--input-fill);
   color: var(--color-text);
   font: 400 13px var(--font-mono);
   text-align: right;
-  border-radius: 0;
+  border-radius: var(--radius-control);
 }
 
 .input:focus {
@@ -113,7 +117,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   font: 400 13px var(--font-body);
-  border-radius: 0;
+  border-radius: var(--radius-control);
 }
 
 .select:focus {
