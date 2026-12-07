@@ -145,7 +145,8 @@
 }
 
 .gainLow {
-  --gain: var(--status-serious);
+  /* The status orange alone tints almost as pink as the red: halfway to the yellow reads as orange. */
+  --gain: color-mix(in srgb, var(--status-serious) 50%, var(--status-warn));
 }
 
 .gainMarginal {
