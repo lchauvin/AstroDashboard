@@ -86,10 +86,8 @@ def test_sites_goals_settings_api(data_root, tmp_path):
         from_sess = client.get("/api/sites/from-session", params={"revisionId": rev, "session": sess["folder"]}).json()
         assert from_sess["site"]["lat"] == pytest.approx(45.5)
 
-        # An SNR goal needs its SNR; a Match goal needs a reference that exists and is not the target itself.
-        assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "snr"}}}).status_code == 422
-        assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "snr", "snr": 0}}}).status_code == 422
-        assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "snr", "snr": 30, "hours": 2}}}).json()["goals"] ==             {"H": {"mode": "snr", "snr": 30}}
+        # No SNR goals (an absolute SNR is no goal); a Match goal needs a reference that exists and is not the target.
+        assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "snr", "snr": 30}}}).status_code == 422
         assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "match"}}}).status_code == 422
         assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "match", "ref": "nope"}}}).status_code == 422
         assert client.put(f"/api/goals/{rev}", json={"goals": {"H": {"mode": "match", "ref": rev}}}).status_code == 422

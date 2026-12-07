@@ -6,8 +6,7 @@ import { Save } from "lucide-react";
 
 import { hm } from "@/lib/format";
 import { goalStatus, type GoalStatus, type MatchRef } from "@/lib/planning/goals";
-import { fmtSnr, fmtSnrBounds, fmtSnrRange, hourGain, outlineNote, snrPending } from "@/lib/planning/measuredSnr";
-import { FILTER_NAMES } from "@/lib/planning/rig";
+import { fmtGain, gainLevel, hourGain, snrPending } from "@/lib/planning/measuredSnr";
 import type { FilterLetter } from "@/lib/planning/rig";
 import type { Goal, GoalMode, MatchFilter } from "@/lib/planning/types";
 import { FilterChip, StatusIcon, Tip } from "../ui";
@@ -29,29 +28,25 @@ export type GoalRow = {
   candidates: MatchCandidate[];
 };
 
-type Draft = { mode: GoalMode; hours: string; snr: string; ref: string };
+type Draft = { mode: GoalMode; hours: string; ref: string };
 
 const toDraft = (g: Goal | null): Draft => ({
   mode: g?.mode ?? "none",
   hours: g?.hours != null ? String(g.hours) : "",
-  snr: g?.snr != null ? String(g.snr) : "",
   ref: g?.ref ?? "",
 });
 const MODES: { mode: GoalMode; label: string }[] = [
   { mode: "hours", label: "Hours" },
-  { mode: "snr", label: "SNR" },
   { mode: "match", label: "Match" },
   { mode: "none", label: "None" },
 ];
-const SNR_TIP =
-  "Measured SNR: the nebula's mean brightness above the background over one pixel's noise, in the stack of your good subs " +
-  "(a sample of each analysed night's subs is measured; nights not analysed yet count at your average). The range is the " +
-  "10th to 90th percentile; more hours are assumed to be like your past ones on this target. One yardstick for all your " +
-  "targets, not PixInsight's SNR.";
-/** "+4.6 %", "+12 %". */
-const pctGain = (x: number) => `+${(x * 100).toFixed(x < 0.1 ? 1 : 0)} %`;
-/** "7h–13h", "at least 7h" (the slow end out of reach), "out of reach". */
-const hoursRange = (lo: number | null, hi: number | null) => (lo == null ? "out of reach" : hi == null ? `at least ${hm(lo)}` : `${hm(lo)}–${hm(hi)}`);
+const GAIN_TIP =
+  "How much one more good hour raises this filter's SNR, from your subs on this target: the nebula's contrast over the " +
+  "noise, measured on a sample of each analysed night's subs, and an hour more assumed to be like your average one here. " +
+  "It falls as the hours add up (+10 % at about 5 h, +5 % at about 10 h, +2.5 % at about 20 h of average nights): " +
+  "it says where an hour still makes a difference, not how good the data are. Green: 25 % or more; yellow: 10–25 %; " +
+  "orange: 5–10 %; red: under 5 %.";
+const GAIN_CLASS = { high: styles.gainHigh, fair: styles.gainFair, low: styles.gainLow, marginal: styles.gainMarginal };
 /** ×12, ×1.8, ×0.35, ×0.012: two significant digits, never "×0.0". */
 const times = (f: number) => (f >= 10 ? f.toFixed(0) : f.toPrecision(2).replace(/\.?0+$/, ""));
 
@@ -94,7 +89,6 @@ export function GoalsEditor({
 
   const goalOf = (d: Draft): Goal | null => {
     if (d.mode === "hours" && d.hours !== "" && Number(d.hours) >= 0) return { mode: "hours", hours: Number(d.hours) };
-    if (d.mode === "snr" && d.snr !== "" && Number(d.snr) > 0) return { mode: "snr", snr: Number(d.snr) };
     if (d.mode === "match" && d.ref) return { mode: "match", ref: d.ref };
     if (d.mode === "none") return { mode: "none" };
     return null;
@@ -116,12 +110,6 @@ export function GoalsEditor({
       const h = statusOf(r, draft[r.letter]).goalHours ?? capHours / 4;
       d.hours = String(Math.round(Math.min(h, capHours) * 2) / 2);
     }
-    if (next.mode === "snr" && d.snr === "") {
-      // Where the current goal leads, or else where twice the time leads: something to edit.
-      const st = statusOf(r, draft[r.letter]);
-      const x = st.snrAtGoal?.snr ?? (st.snrNow ? st.snrNow.snr * Math.SQRT2 : null);
-      if (x) d.snr = Number(x.toPrecision(2)).toString();
-    }
     setDraft({ ...draft, [r.letter]: d });
     setSaved(false);
   };
@@ -134,13 +122,7 @@ export function GoalsEditor({
       const d = draft[r.letter];
       const g = goalOf(d);
       if (d.mode !== "none" && !g) {
-        setError(
-          d.mode === "match"
-            ? `${r.name}: choose a reference target or "None".`
-            : d.mode === "snr"
-              ? `${r.name}: enter the SNR to reach or choose "None".`
-              : `${r.name}: enter hours or choose "None".`,
-        );
+        setError(d.mode === "match" ? `${r.name}: choose a reference target or "None".` : `${r.name}: enter hours or choose "None".`);
         setSaving(false);
         return;
       }
@@ -170,11 +152,11 @@ export function GoalsEditor({
             <th>Filter</th>
             <th>Goal</th>
             <th className="num">Hours</th>
-            <th>Reference · SNR</th>
+            <th>Reference</th>
             <th>Progress (good time)</th>
             <th>
-              <Tip tip={SNR_TIP} wide>
-                SNR
+              <Tip tip={GAIN_TIP} wide>
+                SNR Gain +1h
               </Tip>
             </th>
             <th>Check</th>
@@ -220,7 +202,7 @@ export function GoalsEditor({
                       onChange={(e) => update(r, { hours: e.target.value })}
                     />
                   ) : (
-                    <span className={styles.implied}>{(d.mode === "match" || d.mode === "snr") && st.goalHours != null ? hm(st.goalHours) : "—"}</span>
+                    <span className={styles.implied}>{d.mode === "match" && st.goalHours != null ? hm(st.goalHours) : "—"}</span>
                   )}
                 </td>
                 <td>
@@ -245,20 +227,6 @@ export function GoalsEditor({
                             : "Its quality in this filter becomes the goal."}
                       </div>
                     </>
-                  ) : d.mode === "snr" ? (
-                    <>
-                      <input
-                        className={styles.input}
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={d.snr}
-                        placeholder="SNR"
-                        aria-label={`${r.name} SNR to reach`}
-                        onChange={(e) => update(r, { snr: e.target.value })}
-                      />
-                      <div className={styles.basis}>{snrGoalNote(st)}</div>
-                    </>
                   ) : (
                     <span className="muted">—</span>
                   )}
@@ -276,7 +244,7 @@ export function GoalsEditor({
                   {st.rawHours - st.goodHours > 0.05 ? <div className={styles.basis}>{hm(st.rawHours - st.goodHours)} rejected by diagnostics</div> : null}
                 </td>
                 <td>
-                  <SnrCell st={st} />
+                  <GainCell st={st} />
                 </td>
                 <td>
                   {st.flag ? (
@@ -302,8 +270,8 @@ export function GoalsEditor({
         {saved && !dirty ? <span className={styles.basis}>Saved.</span> : null}
         {error ? <span className={styles.error}>{error}</span> : null}
         <span className={styles.basis}>
-          SNR and Match are measured from the kept subs (nebula contrast over the noise), so the hours follow from yours. SNR: reach that SNR; Match: as
-          good as another target in that filter. Cap: {capHours} h per filter (Settings → Goals).
+          Match is measured from the kept subs (nebula contrast over the noise), so its hours follow from yours: as good as another target in
+          that filter. Cap: {capHours} h per filter (Settings → Goals).
           {measuring ? ` Measuring ${measuring}…` : ""}
         </span>
       </div>
@@ -311,60 +279,25 @@ export function GoalsEditor({
   );
 }
 
-/** Under an SNR goal's input: where the filter stands, and the hours the goal takes. */
-function snrGoalNote(st: GoalStatus): string {
-  if (st.pending) return st.pending;
-  if (!st.snrNow || st.goal?.mode !== "snr" || st.goal.snr == null) return "The measured SNR to reach in this filter.";
-  const now = `Now ${fmtSnrRange(st.snrNow)}.`;
-  if (st.remainingHours === 0) return `${now} Reached.`;
-  const r = st.goalHoursRange;
-  const more = st.remainingHours != null ? `${hm(st.remainingHours)} more good time` : "";
-  const range = r ? ` (${hoursRange(r.low != null ? r.low - st.goodHours : null, r.high != null ? r.high - st.goodHours : null)})` : "";
-  return `${now} About ${more}${range} at your average hour on it.`;
-}
-
-/** The filter's measured SNR: now with its range, what an hour more adds, and where the goal's hours lead. */
-function SnrCell({ st }: { st: GoalStatus }) {
+/** What the next good hour adds to the filter's SNR, relative; or why that cannot be told yet. */
+function GainCell({ st }: { st: GoalStatus }) {
   const f = st.snr;
   if (f.state === "unmeasured") return <span className="muted">—</span>;
-  if (f.state !== "ok" || !st.snrNow) {
-    const why = snrPending(f);
+  const why = snrPending(f);
+  if (f.state !== "ok" || why) {
     return (
       <Tip tip={why ?? ""}>
-        <span className={styles.basis}>{f.state === "faint" ? "not measurable" : `panel ${f.state === "panel" ? f.panel : ""} not measured`}</span>
+        <span className={styles.basis}>{f.state === "faint" ? "not measurable" : f.state === "panel" ? `panel ${f.panel} not measured` : "no signal yet"}</span>
       </Tip>
     );
   }
-  const now = st.snrNow;
+  const mosaic = f.panels.length > 1;
+  const gain = hourGain(f);
   return (
-    <div className={styles.snr}>
-      <Tip tip={`${SNR_TIP}${now.panel ? ` This is panel ${now.panel}, the weakest of the mosaic's.` : ""}`} wide>
-        <span className="num">{fmtSnr(now.snr)}</span>
-      </Tip>
-      <div className={styles.basis}>
-        {fmtSnrBounds(now)}
-        {now.panel ? ` · panel ${now.panel}` : ""} · 1 h more: {pctGain(hourGain(f))}
-      </div>
-      {st.snrAtGoal && st.goal?.mode !== "snr" ? <div className={styles.basis}>at goal: {fmtSnrRange(st.snrAtGoal)}</div> : null}
-      <OutlineNote st={st} />
-    </div>
-  );
-}
-
-/** An emission line whose own outline disagrees with the clearest filter's: why the range is wide. */
-function OutlineNote({ st }: { st: GoalStatus }) {
-  if (st.snr.state !== "ok") return null;
-  const o = outlineNote(st.snr);
-  if (!o) return null;
-  const line = FILTER_NAMES[st.letter] ?? st.letter;
-  const mask = o.maskFilter ? (FILTER_NAMES[o.maskFilter] ?? o.maskFilter) : "the clearest filter";
-  const tip =
-    `Measured where ${mask} shows the nebula: ${fmtSnr(o.inMask)}. In the ${line}'s own outline: ${fmtSnr(o.inOwn)}. ` +
-    `The ${line} can lie elsewhere than the ${mask} (WR 134's OIII arc), but at this resolution its own outline can also ` +
-    `follow the star density or what is left of the gradient, so the range covers both and the figure stays the first.`;
-  return (
-    <Tip tip={tip} wide>
-      <span className={styles.basis}>depends on where the {line} lies</span>
+    <Tip tip={`${GAIN_TIP}${mosaic ? ` A mosaic: the hour shared equally between its ${f.panels.length} panels, for the panel that needs it most.` : ""}`} wide>
+      <span className={styles.gain}>
+        <span className={`num ${styles.gainValue} ${GAIN_CLASS[gainLevel(gain)]}`}>{fmtGain(gain)}</span>
+      </span>
     </Tip>
   );
 }

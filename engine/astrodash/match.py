@@ -13,7 +13,8 @@ reference's quality divided by this target's quality per hour, both measured the
 * contrast C = mean(mask) − mean(darkest half outside it), in ADU; noise σ = the frame's
   per-pixel background noise (astro-eval's noise_mad); quality q = (C/σ)², which adds up over
   subs like SNR² and does not depend on the gain or the sub length per hour. So the stack's
-  SNR is √(Σ q), and more hours at the same rate project it (snr_stats, project, hours_to).
+  SNR is √(Σ q), and more hours at the same rate project it (snr_stats, project): the dashboard shows only
+  what the next hour adds, relative (an absolute SNR is no goal anyone can judge).
 
 Frames after a meridian flip (PIERSIDE West) are turned 180° after the flat (the flat follows
 the camera, the nebula follows the sky). Read-only: frames are only opened.
@@ -296,35 +297,11 @@ def project(st: dict[str, Any], extra_hours: float) -> dict[str, float]:
     return {"q": q, "snr": float(np.sqrt(q)), "low": float(np.sqrt(max(0.0, lo))), "high": float(np.sqrt(hi))}
 
 
-HOURS_MAX = 10_000.0
-
-
-def hours_to(st: dict[str, Any], snr: float) -> dict[str, float | None] | None:
-    """Good hours still needed to reach `snr` (0 once reached), and the range: fewest (the range's top reaches it)
-    to most (its bottom does). None for a rate of zero; a bound beyond HOURS_MAX is None."""
-    if st["rate"] <= 0:
-        return None
-    q_now = st["qMeasured"] + st["rate"] * st["unmeasuredHours"]
-
-    def solve(bound: str) -> float | None:
-        if project(st, 0.0)[bound] >= snr:
-            return 0.0
-        if project(st, HOURS_MAX)[bound] < snr:
-            return None
-        lo, hi = 0.0, HOURS_MAX
-        for _ in range(60):
-            mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if project(st, mid)[bound] < snr else (lo, mid)
-        return hi
-
-    return {"hours": max(0.0, (snr ** 2 - q_now) / st["rate"]), "low": solve("high"), "high": solve("low")}
-
-
 # --------------------------------------------------------------------------- where the line lies
 #
 # An emission line other than the clearest filter is measured twice: in the clearest filter's outline (the
 # measurement) and in its own (summarize's perNightOwn). When they differ by more than OUTLINE_TOLERANCE the
-# stats carry the other as "outline", and every range covers both (2026-12-07: WR 134's OIII is ×1.9 in its own
+# stats carry the other as "outline", and the range covers both (2026-12-07: WR 134's OIII is ×1.9 in its own
 # outline, the Soul's ×2.7 only because its own outline follows the star density; neither can be told apart here).
 
 def with_outline(st: dict[str, Any], own: dict[str, Any] | None) -> dict[str, Any]:
@@ -343,16 +320,3 @@ def project_both(st: dict[str, Any], extra_hours: float) -> dict[str, float]:
         o = project(st["outline"], extra_hours)
         p = {**p, "low": min(p["low"], o["low"]), "high": max(p["high"], o["high"])}
     return p
-
-
-def hours_to_both(st: dict[str, Any], snr: float) -> dict[str, float | None] | None:
-    """hours_to, its range widened to cover the other outline's (fewest of the two to most; None beyond reach)."""
-    h = hours_to(st, snr)
-    if h is None or not st.get("outline"):
-        return h
-    o = hours_to(st["outline"], snr)
-    if o is None:
-        return {**h, "high": None}
-    low = [x for x in (h["low"], o["low"]) if x is not None]
-    return {**h, "low": min(low) if low else None,
-            "high": None if h["high"] is None or o["high"] is None else max(h["high"], o["high"])}

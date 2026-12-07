@@ -32,14 +32,11 @@ each light binned, flat-fielded with its night's flat, the light-pollution gradi
 the noise, squared so it adds up over subs. The hours needed are the reference's quality over this target's quality per hour,
 and they appear once this target has an analysed night in that filter (PLAN.md §6.7).
 
-**Measured SNR** (the goals table's SNR column, PLAN.md §6.10): the same measurement summed over the good hours gives each
-filter's SNR so far (the nebula's mean contrast over one pixel's noise; one yardstick, not PixInsight's), with its 10–90 %
-range, what one more hour adds, and the SNR a goal's hours lead to. An **SNR** goal gives the good hours still needed, with
-a range, at the target's average hour so far. Nothing is modelled from catalogues: a filter shows "not measurable" when its
-subs disagree on the nebula (no brighter than what is left of the gradient), and a mosaic shows its weakest panel. OIII and
-SII (and Hα when another filter is the clearest) are also measured in their own outline; when it disagrees with the clearest
-filter's, the range covers both ("depends on where the OIII lies"), since a line can lie elsewhere but its own outline can
-also follow stars or gradient residue.
+**SNR Gain +1h** (the goals table's last-but-one column, PLAN.md §6.10): the same measurement summed over the good hours
+gives each filter's SNR, and the table shows only what the next good hour adds to it, "+5.8 %" (green from 25 %, yellow 10–25 %, orange 5–10 %, red under 5 %), at the target's average
+hour so far. The absolute SNR is not shown and is no goal: it depends on where the nebula is measured, and the gain does not.
+Nothing is modelled from catalogues: a filter shows "not measurable" when its subs disagree on the nebula (no brighter than
+what is left of the gradient), and a mosaic shares the hour between its panels.
 `engine/scripts/validate_snr.py` checks the projections against your own nights. The moon-aware filter choice comes from how
 much the moon brightens each filter's sky.
 

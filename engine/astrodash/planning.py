@@ -112,14 +112,14 @@ def nearest_site(sites: list[dict[str, Any]], lat: float | None, lon: float | No
     return best[0] if best else None
 
 
-GOAL_MODES = ("hours", "snr", "match", "none")
+GOAL_MODES = ("hours", "match", "none")
 
 
 def known_goals(goals: dict[str, Any] | None, from_dashboard: bool) -> dict[str, Any]:
-    """Goals in a mode the dashboard has. An SNR goal counts only when saved in the dashboard: one in a target.json
-    is from the old modelled SNR (PLAN §6.7), on another scale, and reads as no goal."""
-    modes = GOAL_MODES if from_dashboard else ("hours", "match", "none")
-    return {f: g for f, g in (goals or {}).items() if isinstance(g, dict) and g.get("mode") in modes}
+    """Goals in a mode the dashboard has (from the dashboard's database or a target.json alike). An SNR goal, from
+    the old modelled SNR in a target.json (PLAN §6.7) or briefly in the dashboard (§6.10), reads as no goal: an
+    absolute SNR is no goal anyone can judge (2026-12-07)."""
+    return {f: g for f, g in (goals or {}).items() if isinstance(g, dict) and g.get("mode") in GOAL_MODES}
 
 
 def accepted_seconds(rev: dict[str, Any], summaries: list[dict[str, Any]],

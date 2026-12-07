@@ -121,11 +121,33 @@
   border-color: var(--color-accent);
 }
 
-.snr {
-  min-width: 120px;
+.gain {
   white-space: nowrap;
 }
 
-.snr .num {
-  font-size: 15px;
+/* The gain's step (measuredSnr.ts gainLevel): a tint and an edge in the status colour, the figure in the text colour
+   so the yellow stays legible on the light theme. */
+.gainValue {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border-left: 3px solid var(--gain);
+  background: color-mix(in srgb, var(--gain) 20%, transparent);
+  font-weight: 600;
+}
+
+.gainHigh {
+  --gain: var(--status-good);
+}
+
+.gainFair {
+  --gain: var(--status-warn);
+}
+
+.gainLow {
+  --gain: var(--status-serious);
+}
+
+.gainMarginal {
+  --gain: var(--status-bad);
 }

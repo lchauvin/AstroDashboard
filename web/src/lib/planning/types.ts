@@ -23,9 +23,10 @@ export type Site = {
   lastNight?: string | null;
 };
 
-export type GoalMode = "hours" | "snr" | "match" | "none";
-/** hours: as set; snr: reach this measured SNR (measuredSnr.ts); match: as good as the revision `ref` in this filter (see goals.ts). */
-export type Goal = { mode: GoalMode; hours?: number; snr?: number; ref?: string };
+export type GoalMode = "hours" | "match" | "none";
+/** hours: as set; match: as good as the revision `ref` in this filter (see goals.ts). No SNR goal: an absolute SNR is
+ * no goal anyone can judge; the goals table shows what the next hour adds instead (measuredSnr.ts). */
+export type Goal = { mode: GoalMode; hours?: number; ref?: string };
 export type Goals = Record<string, Goal>;
 
 /**

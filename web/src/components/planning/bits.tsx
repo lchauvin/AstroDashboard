@@ -72,7 +72,7 @@ export function GoalMini({ goals }: { goals: GoalStatus[] }) {
               {g.letter}
             </span>
             <Tip
-              tip={`${FILTER_NAMES[g.letter]}: ${hm(g.goodHours)} good of ${hm(g.goalHours!)}${g.goal?.mode === "match" && g.ref ? ` (as good as ${g.ref.title})` : g.goal?.mode === "snr" && g.goal.snr ? ` (to SNR ${g.goal.snr})` : ""}${g.flag ? ` — ${g.flag}` : ""}`}
+              tip={`${FILTER_NAMES[g.letter]}: ${hm(g.goodHours)} good of ${hm(g.goalHours!)}${g.goal?.mode === "match" && g.ref ? ` (as good as ${g.ref.title})` : ""}${g.flag ? ` — ${g.flag}` : ""}`}
             >
               <span className={styles.bar} style={{ width: 64, display: "block" }}>
                 <span style={{ width: `${Math.round(frac * 100)}%`, background: "var(--color-accent)" }} />

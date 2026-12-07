@@ -117,10 +117,6 @@ def test_snr_adds_up_like_hours():
     assert st["low"] == pytest.approx(st["snr"]) == pytest.approx(st["high"])   # nothing unmeasured, no sampling error
     more = match.project(st, 6.0)
     assert more["snr"] == pytest.approx(120 ** 0.5) and more["low"] < more["snr"] < more["high"]
-    to = match.hours_to(st, 120 ** 0.5)
-    assert to["hours"] == pytest.approx(6.0) and to["low"] < 6.0 < to["high"]
-    assert match.project(st, to["low"])["high"] == pytest.approx(120 ** 0.5, rel=1e-6)
-    assert match.project(st, to["high"])["low"] == pytest.approx(120 ** 0.5, rel=1e-6)
 
 
 def test_ranges_narrow_with_nights_and_widen_with_spread():
@@ -136,14 +132,6 @@ def test_unmeasured_hours_count_at_the_average_rate():
     assert st["snr"] == pytest.approx(40 ** 0.5) and st["low"] < st["snr"] < st["high"]
     sampled = match.snr_stats(_nights([10], se=2.0))
     assert sampled["low"] < sampled["snr"] < sampled["high"]
-
-
-def test_hours_to_edges():
-    st = match.snr_stats(_nights([10, 10]))
-    assert match.hours_to(st, 3.0) == {"hours": 0.0, "low": 0.0, "high": 0.0}
-    assert match.hours_to(match.snr_stats(_nights([0.0, 0.0])), 5.0) is None
-    far = match.hours_to(match.snr_stats(_nights([1e-4])), 50.0)
-    assert far["hours"] > match.HOURS_MAX and far["high"] is None
 
 
 def test_not_measurable_when_subs_disagree_on_the_contrast():
@@ -212,11 +200,8 @@ def test_ranges_cover_both_outlines_when_they_disagree():
     both = match.with_outline(st, match.snr_stats(_nights([4.0, 4.0])))
     p, o = match.project_both(both, 5.0), match.project(both["outline"], 5.0)
     assert p["snr"] == match.project(st, 5.0)["snr"] and p["high"] == pytest.approx(o["high"]) and p["low"] == match.project(st, 5.0)["low"]
-    h, ho = match.hours_to_both(both, 6.0), match.hours_to(both["outline"], 6.0)
-    assert h["hours"] == match.hours_to(st, 6.0)["hours"] and h["low"] == pytest.approx(ho["low"])
     lower = match.with_outline(st, match.snr_stats(_nights([0.5, 0.5])))            # the other way: the bottom moves
     assert match.project_both(lower, 5.0)["low"] < match.project(st, 5.0)["low"]
-    assert match.hours_to_both(lower, 6.0)["high"] > match.hours_to(st, 6.0)["high"]
 
 
 def test_snr_entries_carry_the_other_outline():

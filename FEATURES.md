@@ -48,7 +48,7 @@ Contents: [Library](#library) · [Diagnostics](#diagnostics) · [Live](#live) ·
     for the exposure in progress, stops the sequence, updates its target, centres, waits for steady guiding and starts the
     sequence again. If something fails, the sequence stays stopped and an ntfy notification is sent.
   - **Update sequence** only writes the coordinates into the sequence's target container.
-- **Goals** per filter: Hours, SNR, Match or None, with the measured SNR so far (see [Goals](#goals)).
+- **Goals** per filter: Hours, Match or None, with what the next hour adds to the SNR (see [Goals](#goals)).
 - **Telescopius card** (optional): reference image, catalogue IDs, size, surface brightness and magnitude.
 - **Images**: reference shots, inspiration and finished versions. Add them by drag and drop, paste or a file picker, with
   captions and a lightbox. They are stored in `var/targets`.
@@ -241,14 +241,12 @@ Moves frames from the download folder into the library during the night (§5.1�
 ### Goals
 - **Per revision, per filter**, each filter in its own mode:
   - **Hours**: "10 h of Hα".
-  - **SNR**: "SNR 4 in SII". The good hours still needed, with a range, at the target's average hour so far.
   - **Match**: "as good as my Heart Nebula in Hα". Quality is measured from the kept subs of both targets: flat-fielded,
     gradient removed, nebula contrast over noise. The hours needed follow from that.
   - **None**: the filter is tracked with no goal.
-- **Measured SNR** per filter: the SNR so far with its 10–90 % range, what one more hour adds, and the SNR the goal's hours
-  lead to. Measured from your subs, never from catalogues; "not measurable" when the nebula is no brighter than the gradient's
-  residue; a mosaic shows its weakest panel; for OIII and SII, a range that covers both outlines when the line's own
-  outline disagrees with Hα's ("depends on where the OIII lies") (§6.10).
+- **SNR Gain +1h** per filter: "+5.8 %" (green from 25 %, yellow 10–25 %, orange 5–10 %, red under 5 %), what one more good hour adds to the SNR at your average hour on the
+  target. Measured from your subs, never from catalogues; "not measurable" when the nebula is no brighter than the gradient's
+  residue. No absolute SNR and no SNR goal: the absolute value depends on where the nebula is measured (§6.10).
 - Flagged above a cap, beyond the season's usable hours, or when the two pixel scales differ.
 - Editable on both the Library and the Planning target pages.
 
