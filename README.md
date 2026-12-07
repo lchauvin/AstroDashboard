@@ -174,5 +174,6 @@ cd engine; uv run pytest      # synthetic data root, never touches G:\
 cd web; npm run verify        # typecheck + vendored SNR/ephemeris checks + planner, plan-visibility and measured-SNR checks
 cd engine; uv run python scripts/validate_snr.py --out <folder>   # measured SNR against your nights (read-only, a DB copy)
 cd engine; uv run python scripts/check_masks.py --out <folder>    # each filter's own outline vs the clearest filter's, with pictures
+cd engine; uv run python scripts/check_floor.py --out <folder>    # does more integration still improve the background? (reads FITS for stars)
 node --conditions react-server --import tsx scripts/smoke-plan.ts [YYYY-MM-DD]   # tonight's plan against the running engine
 ```
