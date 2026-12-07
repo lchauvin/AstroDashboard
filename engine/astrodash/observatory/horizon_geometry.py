@@ -520,6 +520,52 @@ def reproject(img: np.ndarray, fr: Frame, jd: float, lat: float, lon: float, ppd
     return np.dstack([gray, alpha]), az0, top
 
 
+# ---------------------------------------------------------------------------- a line to refine
+
+def line_at(points: Iterable[dict], az):
+    """A site's horizon line ({az, alt} points, wrapping round 360°, linear between them) at `az` (deg; arrays
+    welcome), as the site editor draws it; None without points."""
+    pts = sorted((float(p["az"]) % 360.0, float(p["alt"])) for p in points)
+    if not pts:
+        return None
+    x = np.asarray(az, dtype=float) % 360.0
+    if len(pts) == 1:
+        return np.full_like(x, pts[0][1])
+    xs = [pts[-1][0] - 360.0, *(a for a, _ in pts), pts[0][0] + 360.0]
+    ys = [pts[-1][1], *(h for _, h in pts), pts[0][1]]
+    return np.interp(x, xs, ys)
+
+
+def check_line(profile: list[dict[str, Any]], line: list[dict], tol: float, unsure: float = 1.0) -> list[dict[str, Any]]:
+    """What the scan says of a line being refined, bin by bin (`BinProfile.as_list` entries): `ok` when the line is
+    within `tol` of where the horizon was bracketed ([lb, ub]), `higher` when the obstruction is above the line,
+    `lower` when there is sky below it, `unsure` when the bracket is still wider than `unsure`°, None when the bin
+    wasn't seen (cloud, moon, no-go, not reached). `diff` is the horizon found minus the line."""
+    if not profile:
+        return []
+    ls = line_at(line, [b["az"] for b in profile])
+    out = []
+    for b, lv in zip(profile, ls if ls is not None else [None] * len(profile)):
+        if lv is None:
+            out.append({"az": b["az"], "line": None, "verdict": None, "diff": None})
+            continue
+        lv = float(lv)
+        st, lb, ub = b["status"], float(b["lb"]), float(b["ub"])
+        if st in ("cloud", "moon", "nogo", "pending"):
+            v = None
+        elif lv < lb - tol:
+            v = "higher"
+        elif lv > ub + tol:
+            v = "lower"
+        elif st == "limit" or ub - lb <= unsure:
+            v = "ok"
+        else:
+            v = "unsure"
+        diff = None if v is None or b.get("alt") is None else round(float(b["alt"]) - lv, 2)
+        out.append({"az": b["az"], "line": round(lv, 2), "verdict": v, "diff": diff})
+    return out
+
+
 # ---------------------------------------------------------------------------- safety
 
 def in_nogo(az: float, zones: Iterable[dict]) -> bool:

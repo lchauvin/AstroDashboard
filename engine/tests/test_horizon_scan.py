@@ -446,6 +446,82 @@ def test_moon_azimuths_are_skipped(tmp_path, monkeypatch):
     assert moon and all(b["status"] == "moon" for b in moon)
 
 
+# ---------------------------------------------------------------------------- refining a line
+
+def _line(fn, lo=0.0, hi=360.0, step=1.0):
+    return [{"az": float(a % 360), "alt": round(float(fn(a)), 2)} for a in np.arange(lo, hi, step)]
+
+
+def test_line_at_wraps_like_the_site_editor():
+    pts = [{"az": 350.0, "alt": 20.0}, {"az": 10.0, "alt": 10.0}, {"az": 180.0, "alt": 30.0}]
+    assert float(hg.line_at(pts, 0.0)) == pytest.approx(15.0)
+    assert float(hg.line_at(pts, 360.0)) == pytest.approx(15.0)
+    assert float(hg.line_at(pts, 95.0)) == pytest.approx(20.0)
+    assert float(hg.line_at(pts, 265.0)) == pytest.approx(25.0)
+    assert float(hg.line_at([{"az": 5, "alt": 12}], 200.0)) == 12.0
+    assert hg.line_at([], 10.0) is None
+
+
+def test_check_line_verdicts():
+    prof = [
+        {"az": 1.0, "alt": 20.0, "lb": 19.9, "ub": 20.1, "status": "measured"},
+        {"az": 2.0, "alt": 23.0, "lb": 22.9, "ub": 23.1, "status": "measured"},   # obstruction above the line
+        {"az": 3.0, "alt": 15.0, "lb": 14.9, "ub": 15.1, "status": "measured"},   # sky below the line
+        {"az": 4.0, "alt": 10.0, "lb": -5.0, "ub": 10.0, "status": "limit"},      # sky to the floor, line below it
+        {"az": 5.0, "alt": None, "lb": 12.0, "ub": 26.0, "status": "partial"},
+        {"az": 6.0, "alt": None, "lb": -5.0, "ub": 90.0, "status": "cloud"},
+    ]
+    line = [{"az": 0.0, "alt": 20.0}, {"az": 3.5, "alt": 20.0}, {"az": 4.0, "alt": 8.0}, {"az": 4.5, "alt": 20.0}]
+    got = hg.check_line(prof, line, 0.25)
+    assert [c["verdict"] for c in got] == ["ok", "higher", "lower", "ok", "unsure", None]
+    assert got[1]["diff"] == pytest.approx(3.0) and got[2]["diff"] == pytest.approx(-5.0)
+
+
+def test_refining_a_good_line_confirms_it_in_fewer_frames(tmp_path):
+    """The true horizon as the line: one frame a column on it, and every bin seen says the line is right."""
+    line = _line(lambda a: max(default_horizon(a), 0), 80, 181, 0.5)
+    mapped = _run(_job(FakeNina(), tmp_path), azFrom=90.0, azTo=170.0)
+    job = _run(_job(FakeNina(), tmp_path), azFrom=90.0, azTo=170.0, mode="refine", line=line)
+    assert job.state["phase"] == "done", job.state
+    sc = job.scan
+    assert sc["params"]["mode"] == "refine" and sc["checkTol"] > 0
+    assert len(sc["frames"]) < len(mapped.scan["frames"])
+    verdicts = [c["verdict"] for c in sc["check"] if 95 <= c["az"] <= 165 and c["verdict"]]
+    assert verdicts and verdicts.count("ok") >= 0.9 * len(verdicts), verdicts
+    # The ceiling went above the trees (30°), for the reference frames.
+    assert sc["params"]["ceiling"] >= 40.0
+    assert hs_mod.scan_summary(sc)["mode"] == "refine" and "line" not in hs_mod.scan_summary(sc)["params"]
+
+
+def test_refining_a_wrong_line_finds_where_it_is_wrong(tmp_path):
+    """A line at 12° where the trees are (100–160°), and at 20° where the sky goes down to 12°: both found."""
+    line = _line(lambda a: 20.0 if 165 <= a else 12.0, 80, 200, 1.0)
+    job = _run(_job(FakeNina(), tmp_path), azFrom=90.0, azTo=185.0, mode="refine", line=line)
+    assert job.state["phase"] == "done", job.state
+    errs = _profile_error(job, 95, 158)
+    assert errs and np.median(errs) < 0.6, sorted(errs)[-10:]
+    check = {round(c["az"]): c for c in job.scan["check"] if c["verdict"]}
+    trees = [c["verdict"] for a, c in check.items() if 110 <= a <= 150]
+    assert trees and trees.count("higher") >= 0.9 * len(trees), trees
+    open_sky = [c["verdict"] for a, c in check.items() if 168 <= a <= 182]
+    assert open_sky and open_sky.count("lower") >= 0.8 * len(open_sky), open_sky
+    assert all(alt >= 10 - 1e-6 for alt, _ in job.slews)
+
+
+def test_refining_needs_a_line(tmp_path):
+    with pytest.raises(HorizonScanRefused, match="no horizon line"):
+        _job(FakeNina(), tmp_path).start(SITE, _params(mode="refine", line=[]))
+
+
+def test_estimate_of_a_refine(tmp_path):
+    fov = [3.4, 2.3]
+    line = _line(lambda a: 30.0)
+    e = estimate(_params(azFrom=90.0, azTo=170.0, mode="refine", line=line, ceiling=20.0), fov)
+    assert e["ceiling"] == 33.0
+    m = estimate(_params(azFrom=90.0, azTo=170.0), fov)
+    assert e["frames"] < m["frames"]
+
+
 def test_optics_from_nina_or_the_rig():
     o = hs_mod.optics(CAMERA, {"TelescopeSettings": {"FocalLength": 400}}, None)
     assert o["fov"][0] == pytest.approx(3000 * 7.52 / 400 * 206.265 / 3600, rel=1e-3) and o["source"] == "NINA"

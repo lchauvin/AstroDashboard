@@ -334,6 +334,51 @@
   border-top: 2px dashed var(--text-muted);
 }
 
+/* Refining a line: what the scan says of it, the strip at the top of the panorama. */
+.swOk {
+  background: var(--status-good);
+}
+
+.swHigher {
+  background: var(--status-bad);
+}
+
+.swLower {
+  background: var(--status-info);
+}
+
+.swUnsure {
+  background: rgba(160, 160, 170, 0.6);
+}
+
+.check {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.checkSummary {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.checkSummary i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.checkRuns {
+  display: flex;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  font: 400 12px/1.6 var(--font-mono);
+}
+
 .notes {
   margin: 0;
   padding-left: 18px;

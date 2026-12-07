@@ -61,7 +61,13 @@ back and the mount slewed back where it was. The panorama fills in live (frames 
 `var/horizon-scans/`); the result can be corrected with brushes and a line tool, then goes into the site's horizon editor as a
 draft — saved only with the site. A capture NINA fails is tried twice more (5 s apart) before the scan stops; a failed,
 cancelled or interrupted scan can be **resumed** from the scans list: it goes on in the same record from the column it stopped
-in, after a new plate solve and reference frame. `--fake-observatory` simulates a sky with trees, a lit roof and a light dome.
+in, after a new plate solve and reference frame. **Refine the current line** (the scan's first setting) checks the site's
+horizon as the editor has it instead of mapping from scratch: every column starts with a frame centred on the line (sky above
+it, the obstruction below), and goes up or down only where the stars don't stop there, so a line that is right costs about a
+frame a column. Each azimuth is then marked confirmed (within ~0.3°), too low (the obstruction is higher) or too high (sky
+below it), in a strip along the top of the panorama, with the stretches where it is off listed (click one to see it); the
+ceiling is raised above the line for the reference frames. `--fake-observatory` simulates a sky with trees, a lit roof and a
+light dome.
 
 **Time** (Diagnostics → a night → Time): where the night's dark hours went, every target of the night, from the lights'
 headers alone (so every night has one, analysed or not). Astronomical dusk to dawn at the lights' site, cut into exposure

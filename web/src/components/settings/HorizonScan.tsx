@@ -6,7 +6,7 @@ import { Brush, Eraser, Hand, Play, Redo2, RotateCcw, Spline, Square, Trash2, Un
 import { enginePost } from "@/lib/live";
 import { applyEdits, fineProfile, mergeIntoSite, type FineSample, type HorizonEdit, type ScanBin } from "@/lib/planning/horizonEdit";
 import type { HorizonPoint } from "@/lib/planning/types";
-import { HorizonPanorama, type Layers, type ScanFrame, type Tool } from "./HorizonPanorama";
+import { HorizonPanorama, type CheckBin, type Layers, type ScanFrame, type Tool, type Verdict } from "./HorizonPanorama";
 import styles from "./horizonScan.module.css";
 
 export type ScanLimits = { floor: number; noGo: { azFrom: number; azTo: number }[] };
@@ -32,11 +32,15 @@ type Readiness = {
   gain: number | null;
   simulated: boolean;
 };
-type Summary = { id: string; started: number; finished: number | null; status: string; partial: boolean; frames: number; resumable?: boolean };
+type Summary = { id: string; started: number; finished: number | null; status: string; partial: boolean; frames: number; resumable?: boolean; mode?: Mode };
+type Mode = "map" | "refine";
 type ScanMeta = {
   id: string;
   siteId: string;
-  params: Params & { floor: number; noGo: ScanLimits["noGo"] };
+  params: Params & { floor: number; noGo: ScanLimits["noGo"]; line?: HorizonPoint[] };
+  /** Refining a line: what the scan says of it, bin by bin, and the tolerance it was confirmed within. */
+  check?: CheckBin[];
+  checkTol?: number;
   ppd: number | null;
   altRange: [number, number] | null;
   res?: number;
@@ -49,6 +53,7 @@ type ScanMeta = {
   rev: number;
 };
 type Params = {
+  mode?: Mode;
   azFrom: number;
   azTo: number;
   overlap: number;
@@ -61,13 +66,15 @@ type Params = {
   ratio: number;
   cameraAngle: number | null;
 };
-type Estimate = { optics: { fov: [number, number]; focalMm: number; source: string } | null; estimate: { columns: number; frames: number; seconds: number; step: number } | null; message?: string };
+type Estimate = { optics: { fov: [number, number]; focalMm: number; source: string } | null; estimate: { columns: number; frames: number; seconds: number; step: number; ceiling?: number } | null; message?: string };
 type LearnedBin = { az: number; width: number; horizon: number | null };
 
 const ACTIVE = ["starting", "scanning", "returning"];
 const POLL_MS = 1000;
 
-const fmtDuration = (s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+const pct = (k: number, n: number) => `${Math.round((100 * k) / Math.max(1, n))} %`;
+const fmtAz = (az: number) => `${((((az % 360) + 360) % 360)).toFixed(1)}°`;
+const fmtDuration =(s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 
 /**
  * Horizon scan (a click, never automatic): the telescope maps the site's obstructions through NINA, frame by
@@ -95,7 +102,7 @@ export function HorizonScan({
   const [scans, setScans] = useState<Summary[]>([]);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [params, setParams] = useState<Params>({ azFrom: 0, azTo: 360, overlap: 0.2, sparseStep: null, floor: limits.floor, ceiling: 40, filterId: null, exposure: null, gain: null, ratio: 0.3, cameraAngle: null });
+  const [params, setParams] = useState<Params>({ mode: "map", azFrom: 0, azTo: 360, overlap: 0.2, sparseStep: null, floor: limits.floor, ceiling: 40, filterId: null, exposure: null, gain: null, ratio: 0.3, cameraAngle: null });
   const [partial, setPartial] = useState(false);
   const [sparse, setSparse] = useState(false);
   const [est, setEst] = useState<Estimate | null>(null);
@@ -106,7 +113,8 @@ export function HorizonScan({
   const [redo, setRedo] = useState<HorizonEdit[][]>([]);
   const [history, setHistory] = useState<HorizonEdit[][]>([]);
   const [tool, setTool] = useState<Tool>("pan");
-  const [layers, setLayers] = useState<Layers>({ tiles: true, mask: true, pointing: true, skipped: true, site: true, learned: false });
+  const [layers, setLayers] = useState<Layers>({ tiles: true, mask: true, pointing: true, skipped: true, site: true, learned: false, check: true });
+  const [focus, setFocus] = useState<{ az: number; alt: number; key: number } | null>(null);
   const [openFrame, setOpenFrame] = useState<number | null>(null);
   const [setupOpen, setSetupOpen] = useState(true);
   const [tick, setTick] = useState(0);
@@ -198,13 +206,18 @@ export function HorizonScan({
   useEffect(() => {
     const t = setTimeout(async () => {
       try {
-        setEst(await enginePost<Estimate>("/api/live/horizon-scan/estimate", { siteId, params: body(params, partial, sparse, limits).params }));
+        setEst(await enginePost<Estimate>("/api/live/horizon-scan/estimate", { siteId, params: body(params, partial, sparse, limits, current).params }));
       } catch {
         setEst(null);
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [siteId, params, partial, sparse, limits]);
+  }, [siteId, params, partial, sparse, limits, current]);
+
+  // No line to refine (none drawn yet): mapping it is the only choice.
+  useEffect(() => {
+    if (!current.length && params.mode === "refine") setParams((x) => ({ ...x, mode: "map" }));
+  }, [current.length, params.mode]);
 
   // Edits: undo history, saved with the scan (debounced).
   const commit = (next: HorizonEdit[]) => {
@@ -270,10 +283,40 @@ export function HorizonScan({
     };
   }, [edited]);
 
+  // Refining a line: how much of it the scan confirmed, and the stretches where it is off (with how far).
+  const lineCheck = useMemo(() => {
+    const bins = meta?.check ?? [];
+    const seen = bins.filter((c) => c.verdict);
+    if (!seen.length || !meta) return null;
+    const count = (v: Verdict) => seen.filter((c) => c.verdict === v).length;
+    const res = meta.res ?? 0.5;
+    type Run = { verdict: "higher" | "lower"; az0: number; az1: number; worst: number; alt: number };
+    const runs: Run[] = [];
+    let cur: Run | null = null;
+    for (const c of bins) {
+      const v = c.verdict;
+      if (v === "higher" || v === "lower") {
+        const d = Math.abs(c.diff ?? 0);
+        const step = cur ? (((c.az - cur.az1) % 360) + 360) % 360 : Infinity; // through north too (az1 unwrapped)
+        if (cur && cur.verdict === v && step <= 1.5 * res) {
+          cur.az1 += step;
+          if (d > cur.worst) Object.assign(cur, { worst: d, alt: c.line ?? cur.alt });
+        } else {
+          cur = { verdict: v, az0: c.az, az1: c.az, worst: d, alt: c.line ?? 0 };
+          runs.push(cur);
+        }
+      } else if (v) cur = null; // a confirmed or unsure bin ends a run; an unseen one doesn't
+    }
+    // A single bin off is noise more often than not: listed only when it's far off.
+    const listed = runs.filter((r) => r.az1 > r.az0 || r.worst >= 1).sort((a, b) => b.worst * (b.az1 - b.az0 + res) - a.worst * (a.az1 - a.az0 + res));
+    return { n: seen.length, ok: count("ok"), higher: count("higher"), lower: count("lower"), unsure: count("unsure"), runs: listed.slice(0, 10), more: Math.max(0, listed.length - 10), res };
+  }, [meta]);
+  const refineScan = !!meta?.check;
+
   async function start() {
     setError(null);
     try {
-      const r = await enginePost<{ job: Job }>("/api/live/horizon-scan", { siteId, ...body(params, partial, sparse, limits) });
+      const r = await enginePost<{ job: Job }>("/api/live/horizon-scan", { siteId, ...body(params, partial, sparse, limits, current) });
       setJob(r.job);
       setScanId(r.job.scanId);
       setSetupOpen(false);
@@ -335,7 +378,7 @@ export function HorizonScan({
         {running && job ? (
           <div className={styles.progress}>
             <div className={styles.progressText}>
-              <strong>{job.siteId === siteId ? "Scanning" : "A scan of another site is running"}</strong> · {job.message}
+              <strong>{job.siteId !== siteId ? "A scan of another site is running" : refineScan && job.scanId === meta?.id ? "Checking the line" : "Scanning"}</strong> · {job.message}
               {job.framesEstimate ? ` · ${job.framesDone} / ~${job.framesEstimate} frames` : ""}
             </div>
             <div className={styles.bar}>
@@ -361,6 +404,15 @@ export function HorizonScan({
         </p>
         <div className={styles.grid}>
           <label className={styles.field}>
+            <span>What to do</span>
+            <select className={styles.input} value={params.mode ?? "map"} onChange={(e) => p({ mode: e.target.value as Mode })}>
+              <option value="map">Map the horizon</option>
+              <option value="refine" disabled={!current.length}>
+                Refine the current line{current.length ? "" : " (none yet)"}
+              </option>
+            </select>
+          </label>
+          <label className={styles.field}>
             <span>Azimuth</span>
             <select className={styles.input} value={partial ? "range" : "full"} onChange={(e) => setPartial(e.target.value === "range")}>
               <option value="full">Whole circle</option>
@@ -385,7 +437,8 @@ export function HorizonScan({
           </label>
           <label className={styles.field}>
             <span>Highest altitude (°)</span>
-            <input className={styles.input} type="number" min={10} max={80} value={params.ceiling} onChange={(e) => p({ ceiling: Number(e.target.value) })} />
+            <input className={styles.input} type="number" min={10} max={80} value={params.ceiling} onChange={(e) => p({ ceiling: Number(e.target.value) })}
+              title={params.mode === "refine" ? "Where the reference frames are taken: raised above the line if it is lower" : undefined} />
           </label>
           <label className={styles.field}>
             <span>Spacing</span>
@@ -429,6 +482,17 @@ export function HorizonScan({
             <input className={styles.input} type="number" min={0} max={359.9} step={0.1} placeholder="plate solve" value={params.cameraAngle ?? ""} onChange={(e) => p({ cameraAngle: num(e.target.value) })} />
           </label>
         </div>
+        {params.mode === "refine" ? (
+          <p className={styles.hint}>
+            Refining: each column starts with a frame centred on the site&apos;s current line (the dashed one in the editor, as it is now,
+            saved or not), so the frame shows the sky above it and the obstruction below. Where the stars stop at the line, it is confirmed;
+            where they don&apos;t, the scope goes up or down until it finds the real edge. You then see, azimuth by azimuth, where the line
+            is right, too low (the obstruction is higher) or too high (there is sky below it).
+            {est?.estimate?.ceiling != null && est.estimate.ceiling > params.ceiling
+              ? ` The highest altitude is raised to ${est.estimate.ceiling.toFixed(0)}° for the reference frames, above the line.`
+              : ""}
+          </p>
+        ) : null}
         <p className={styles.hint}>
           Luminance is fastest. Light pollution doesn&apos;t pass for an obstruction: an area is obstructed only when it has no stars at all;
           fewer stars than the sky&apos;s (a light dome) stays sky, marked amber. Camera angle: only if NINA can&apos;t plate solve.
@@ -464,7 +528,7 @@ export function HorizonScan({
             <span className={styles.estimate}>{est?.message ?? "Estimating…"}</span>
           )}
           <button type="button" className="button button-primary" disabled={!readiness?.ready || running} onClick={start}>
-            <Play size={12} strokeWidth={2} /> Start the scan
+            <Play size={12} strokeWidth={2} /> {params.mode === "refine" ? "Check the line" : "Start the scan"}
           </button>
         </div>
       </details>
@@ -476,7 +540,7 @@ export function HorizonScan({
           <select className={styles.input} value={scanId ?? ""} onChange={(e) => setScanId(e.target.value || null)}>
             {scans.map((s) => (
               <option key={s.id} value={s.id}>
-                {new Date(s.started * 1000).toLocaleString()} · {s.partial ? "partial" : "full"} · {s.frames} frames · {s.status}
+                {new Date(s.started * 1000).toLocaleString()} · {s.mode === "refine" ? "line check" : "map"} · {s.partial ? "partial" : "full"} · {s.frames} frames · {s.status}
               </option>
             ))}
           </select>
@@ -531,8 +595,9 @@ export function HorizonScan({
                 ["mask", "obstruction"],
                 ["pointing", "pointing"],
                 ["skipped", "skipped"],
-                ["site", "current profile"],
+                ["site", refineScan ? "line checked" : "current profile"],
                 ["learned", "learned"],
+                ...(refineScan ? ([["check", "line check"]] as const) : []),
               ] as const).map(([k, label]) => (
                 <label key={k} className={styles.layer}>
                   <input type="checkbox" checked={layers[k]} onChange={(e) => setLayers({ ...layers, [k]: e.target.checked })} /> {label}
@@ -550,11 +615,14 @@ export function HorizonScan({
             floor={meta.params.floor}
             fovDeg={meta.optics ? Math.min(...meta.optics.fov) : 2}
             fine={edited}
-            site={current}
+            site={refineScan && meta.params.line?.length ? meta.params.line : current}
             learned={learned}
             pointing={runningHere && job?.scanId === meta.id ? job.pointing : null}
             tool={tool}
             layers={layers}
+            check={meta.check}
+            res={meta.res}
+            focus={focus}
             onEdits={(e) => commit([...edits, ...e])}
             onOpenFrame={setOpenFrame}
           />
@@ -562,9 +630,36 @@ export function HorizonScan({
             <span><i className={styles.swBad} /> obstructed</span>
             <span><i className={styles.swWarn} /> sky with fewer stars (light dome, haze)</span>
             <span><i className={styles.swAccent} /> your corrections</span>
-            <span><i className={styles.swDash} /> current profile</span>
+            <span><i className={styles.swDash} /> {refineScan ? "the line checked (as it was when the check started)" : "current profile"}</span>
             {meta.orientation ? <span className={styles.muted}>camera angle {meta.orientation.pa.toFixed(1)}°</span> : null}
           </div>
+          {lineCheck ? (
+            <div className={styles.check}>
+              <div className={styles.checkSummary}>
+                <strong>The line</strong>
+                <span><i className={styles.swOk} /> confirmed (±{(meta.checkTol ?? 0.3).toFixed(2)}°) {pct(lineCheck.ok, lineCheck.n)}</span>
+                <span><i className={styles.swHigher} /> too low, obstruction higher {pct(lineCheck.higher, lineCheck.n)}</span>
+                <span><i className={styles.swLower} /> too high, sky below it {pct(lineCheck.lower, lineCheck.n)}</span>
+                {lineCheck.unsure ? <span><i className={styles.swUnsure} /> unsure {pct(lineCheck.unsure, lineCheck.n)}</span> : null}
+                <span className={styles.muted}>of the azimuths seen (the strip along the top of the panorama)</span>
+              </div>
+              {lineCheck.runs.length ? (
+                <div className={styles.checkRuns}>
+                  <span className={styles.muted}>Off:</span>
+                  {lineCheck.runs.map((r) => (
+                    <button key={`${r.verdict}${r.az0}`} type="button" className={styles.link} title="Show it in the panorama"
+                      onClick={() => setFocus({ az: (r.az0 + r.az1) / 2, alt: r.alt, key: Date.now() })}>
+                      {fmtAz(r.az0 - lineCheck.res / 2)}–{fmtAz(r.az1 + lineCheck.res / 2)}: {r.verdict === "higher" ? "obstruction" : "sky"} up to{" "}
+                      {r.worst.toFixed(1)}° {r.verdict === "higher" ? "above" : "below"}
+                    </button>
+                  ))}
+                  {lineCheck.more ? <span className={styles.muted}>and {lineCheck.more} more</span> : null}
+                </div>
+              ) : lineCheck.higher + lineCheck.lower === 0 ? (
+                <p className={styles.ok}>Everywhere the scan could see, the line is where the stars stop.</p>
+              ) : null}
+            </div>
+          ) : null}
           <div className={styles.resultRow}>
             <span className={styles.muted}>
               {stats.total ? `${Math.round((100 * stats.measured) / stats.total)} % of the range measured` : ""}
@@ -593,10 +688,13 @@ export function HorizonScan({
   );
 }
 
-function body(params: Params, partial: boolean, sparse: boolean, limits: ScanLimits) {
+function body(params: Params, partial: boolean, sparse: boolean, limits: ScanLimits, line: HorizonPoint[]) {
+  const refine = params.mode === "refine" && line.length > 0;
   return {
     params: {
       ...params,
+      mode: refine ? "refine" : "map",
+      line: refine ? line.map((q) => ({ az: q.az, alt: q.alt })) : [],
       azFrom: partial ? params.azFrom : 0,
       azTo: partial ? params.azTo : 360,
       sparseStep: sparse ? params.sparseStep ?? 5 : null,

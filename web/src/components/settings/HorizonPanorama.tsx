@@ -21,7 +21,10 @@ export type ScanFrame = {
 };
 
 export type Tool = "pan" | "raise" | "lower" | "line";
-export type Layers = { tiles: boolean; mask: boolean; pointing: boolean; skipped: boolean; site: boolean; learned: boolean };
+export type Layers = { tiles: boolean; mask: boolean; pointing: boolean; skipped: boolean; site: boolean; learned: boolean; check: boolean };
+/** Refining a line: what the scan says of it in a bin (engine horizon_geometry.check_line). */
+export type Verdict = "ok" | "higher" | "lower" | "unsure";
+export type CheckBin = { az: number; line: number | null; verdict: Verdict | null; diff: number | null };
 type View = { az: number; alt: number; z: number };
 type LearnedBin = { az: number; width: number; horizon: number | null };
 
@@ -59,6 +62,9 @@ export function HorizonPanorama({
   pointing,
   tool,
   layers,
+  check,
+  res,
+  focus,
   onEdits,
   onOpenFrame,
 }: {
@@ -77,6 +83,12 @@ export function HorizonPanorama({
   pointing: { alt: number; az: number; footprint: [number, number][] | null } | null;
   tool: Tool;
   layers: Layers;
+  /** Refining a line: a strip along the top, coloured by what the scan says of the line in each bin. */
+  check?: CheckBin[];
+  /** The bins' width (degrees), for the strip. */
+  res?: number;
+  /** Bring this place into view (a new `key` each time it is asked). */
+  focus?: { az: number; alt: number; key: number } | null;
   onEdits: (edits: HorizonEdit[]) => void;
   onOpenFrame: (n: number) => void;
 }) {
@@ -134,6 +146,14 @@ export function HorizonPanorama({
       return { ...v, az: az - span * 0.3, alt: Math.max(v.alt, pointing.alt + (HEIGHT / v.z) * 0.3) };
     });
   }, [pointing, width]);
+
+  // A sector asked for (the line check's list): centred, the zoom kept.
+  useEffect(() => {
+    if (!focus) return;
+    follow.current = false;
+    setView((v) => ({ ...v, az: focus.az - width / v.z / 2, alt: focus.alt + HEIGHT / v.z / 2 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.key]);
 
   // Tile images: load each once.
   useEffect(() => {
@@ -195,6 +215,7 @@ export function HorizonPanorama({
       warn: v("--status-warn", "#e0a030"),
       accent: v("--color-accent", "#4f8cff"),
       good: v("--status-good", "#4caf50"),
+      info: v("--status-info", "#5bc0de"),
     };
     g.fillStyle = C.sky;
     g.fillRect(0, 0, width, HEIGHT);
@@ -375,6 +396,19 @@ export function HorizonPanorama({
       g.restore();
     }
 
+    // The line check: a strip along the top, one cell per bin.
+    if (layers.check && check?.length && res) {
+      const colour: Record<Verdict, string> = { ok: C.good, higher: C.bad, lower: C.info, unsure: "rgba(160,160,170,0.6)" };
+      const w = Math.max(1, res * view.z);
+      for (const c of check) {
+        if (!c.verdict) continue;
+        const x = xOf(c.az - res / 2);
+        if (x > width || x + w < 0) continue;
+        g.fillStyle = colour[c.verdict];
+        g.fillRect(x, 0, w + 0.5, 6);
+      }
+    }
+
     // Brush stroke in progress, handles.
     if (preview?.samples?.length) {
       g.save();
@@ -400,7 +434,7 @@ export function HorizonPanorama({
         g.stroke();
       });
     }
-  }, [width, view, frames, loaded, fine, layers, site, learned, pointing, preview, handles, tool, ppd, scanId, az0, span, xOf, yOf]);
+  }, [width, view, frames, loaded, fine, layers, site, learned, pointing, preview, handles, tool, ppd, scanId, az0, span, xOf, yOf, check, res]);
 
   // ------------------------------------------------------------------ interaction
   useEffect(() => {

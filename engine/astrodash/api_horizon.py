@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -18,7 +18,15 @@ from .observatory.nina import NinaError, NinaUnavailable
 LUMINANCE = re.compile(r"^(l|lum|luminance|clear|c|uv/?ir|l-?pro)\b", re.I)
 
 
+class LinePoint(BaseModel):
+    az: float = Field(ge=0, le=720)
+    alt: float = Field(ge=-10, le=90)
+
+
 class ScanParams(BaseModel):
+    # map: find the horizon from scratch; refine: check (and correct) `line`, the site's current profile.
+    mode: Literal["map", "refine"] = "map"
+    line: list[LinePoint] = Field(default_factory=list, max_length=3000)
     azFrom: float = Field(default=0.0, ge=0, le=360)  # noqa: N815 — JSON names
     azTo: float = Field(default=360.0, ge=0, le=720)  # noqa: N815
     overlap: float = Field(default=0.2, ge=0.1, le=0.5)

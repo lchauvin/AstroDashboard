@@ -6,6 +6,12 @@ frame, since a column starts where its neighbour found the horizon. Columns are 
 at that altitude, with an overlap, so the bins between them are all seen. A reference frame at the ceiling, every
 `REF_EVERY_DEG` of azimuth, gives the sky's star density (no stars there: cloud, those columns are skipped).
 
+Refining a line (`mode` "refine", the site's horizon as the page has it in `line`): every column starts with a frame
+centred on the line instead of where its neighbour found the horizon, so the frame has the sky above the line and the
+obstruction below it; where it hasn't, the column goes up or down as above. Each bin then says whether the line is
+confirmed, too low (the obstruction is higher) or too high (sky below it): `hg.check_line`, kept in `check`. The
+ceiling is raised above the line's highest point, for the reference frames.
+
 The first reference is plate solved by NINA: the camera's position angle (which way is up in the frames), the true
 pixel scale and the mount's pointing error, applied to every later slew. On a German mount the angle turns half a
 turn on the other side of the pier, which the mount reports after every slew.
@@ -61,6 +67,8 @@ CAPTURE_RETRIES = 2         # a capture NINA fails ("Unknown error") is tried th
 CAPTURE_RETRY_S = 5.0       # … after this pause
 RESUMABLE = ("failed", "cancelled", "interrupted")
 PRIVATE = ("frames", "resume")  # not sent with the scan's record to the page (frames go as tiles, resume is internal)
+REFINE_CLEARANCE = 3.0      # refining a line: the ceiling (reference frames) at least this far above its highest point
+CHECK_TOL = 0.25            # … and the line is confirmed within this of where the horizon was bracketed
 
 
 class HorizonScanRefused(RuntimeError):
@@ -115,19 +123,43 @@ def optics(camera: dict, profile: dict | None, rig: dict | None) -> dict | None:
             "fov": [round(w * scale, 3), round(h * scale, 3)], "source": source}
 
 
+def refining(params: dict) -> bool:
+    return params.get("mode") == "refine" and bool(params.get("line"))
+
+
+def _line_samples(params: dict) -> np.ndarray:
+    """The line being refined every half degree over the scan's range."""
+    a0 = float(params["azFrom"])
+    rng = (float(params["azTo"]) - a0) % 360.0 or 360.0
+    return np.asarray(hg.line_at(params["line"], a0 + np.arange(0.0, rng + 0.25, 0.5)), dtype=float)
+
+
+def refine_ceiling(params: dict) -> float:
+    """The ceiling of a refining scan: high enough for its reference frames to be above the whole line."""
+    ceiling = float(params["ceiling"])
+    if not refining(params):
+        return ceiling
+    return max(ceiling, min(80.0, float(_line_samples(params).max()) + REFINE_CLEARANCE))
+
+
 def estimate(params: dict, fov: list[float]) -> dict:
     """Frames and time for a scan, before the camera's orientation is known (the frame's short side across)."""
     rng = (params["azTo"] - params["azFrom"]) % 360.0 or 360.0
     short, long_ = min(fov), max(fov)
-    mean_alt = (params["floor"] + params["ceiling"]) / 2
+    ceiling = refine_ceiling(params)
+    mean_alt = (params["floor"] + ceiling) / 2
+    if refining(params):   # one frame a column, mostly: on the line
+        mean_alt = float(np.clip(_line_samples(params), params["floor"], ceiling).mean())
     width = short / max(math.cos(math.radians(min(mean_alt, 60))), 0.3)
     step = float(params["sparseStep"]) if params.get("sparseStep") else width * (1 - params["overlap"])
     columns = max(1, math.ceil(rng / max(step, 0.05)))
-    frames_per_col = 1.4 if long_ < (params["ceiling"] - params["floor"]) else 1.15
+    frames_per_col = 1.4 if long_ < (ceiling - params["floor"]) else 1.15
+    if refining(params):
+        frames_per_col = 1.2
     frames = math.ceil(columns * frames_per_col + rng / REF_EVERY_DEG + 2)
     exposure = float(params.get("exposure") or 3.0)
     return {"columns": columns, "frames": frames, "seconds": round(frames * (exposure + SECONDS_PER_FRAME)),
-            "step": round(step, 3), "fov": fov}
+            "step": round(step, 3), "fov": fov, "ceiling": round(ceiling, 1)}
 
 
 class HorizonScanJob:
@@ -209,6 +241,13 @@ class HorizonScanJob:
         return lat, lon, floor, zones
 
     def start(self, site: dict, params: dict, rig: dict | None = None) -> dict:
+        if params.get("mode") == "refine":
+            if not params.get("line"):
+                raise HorizonScanRefused("There is no horizon line to refine: draw one in the editor, or map the "
+                                         "horizon first.")
+            params = {**params, "ceiling": refine_ceiling(params)}
+        else:
+            params = {**params, "mode": "map", "line": []}
         lat, lon, floor, zones = self._preflight(site, params)
         opt = optics(self.obs.equipment.get("camera") or {}, None, rig)  # completed with NINA's profile when the scan starts
         p = {**params, "floor": floor, "noGo": zones}
@@ -311,8 +350,12 @@ class HorizonScanJob:
 
     def _publish_profile(self) -> None:
         assert self.scan is not None and self.prof is not None
-        self.scan["profile"] = self.prof.as_list()
-        self.scan["rev"] += 1
+        sc = self.scan
+        sc["profile"] = self.prof.as_list()
+        if refining(sc["params"]):
+            sc["check"] = hg.check_line(sc["profile"], sc["params"]["line"], CHECK_TOL)
+            sc["checkTol"] = round(CHECK_TOL + self.prof.tol / 2, 2)
+        sc["rev"] += 1
 
     async def _run(self, resume: dict | None = None) -> None:
         nina = self.obs.nina
@@ -457,15 +500,20 @@ class HorizonScanJob:
         self.state["framesEstimate"] = len(sc["frames"]) + estimate(left, fov)["frames"]
         self._cursor = {"az": az, "doneAz": done_az, "prevH": prev_h}
         self._publish_profile()
+        verb = "Checking the line over" if refining(p) else "Scanning"
         if resume:
             self._phase("scanning", f"Resuming at azimuth {az % 360:.1f}° ({rng - done_az:.0f}° of {rng:g}° left)…")
         else:
-            self._phase("scanning", f"Scanning {rng:g}° of azimuth from {az_from:g}°…")
+            self._phase("scanning", f"{verb} {rng:g}° of azimuth from {az_from:g}°…")
 
+        refine = refining(p)
         while done_az < rng - 1e-6:
             self._check()
             self._cursor = {"az": az, "doneAz": done_az, "prevH": prev_h}
-            col_alt = prev_h if prev_h is not None else ceiling
+            # Refining: every column starts with a frame centred on the line (sky above it, the obstruction below),
+            # and goes up or down from there only where the line is wrong.
+            start_h = float(hg.line_at(p["line"], az)) if refine else prev_h
+            col_alt = start_h if start_h is not None else ceiling
             # Width of a frame at the column's altitude decides the step (known once the orientation is).
             width = self._frame_width(az, col_alt, fov)
             step = float(p["sparseStep"]) if p.get("sparseStep") else width * (1 - overlap)
@@ -475,7 +523,7 @@ class HorizonScanJob:
             elif self._near_moon(az, col_alt):
                 self.prof.mark(lo, hi, "moon")
             else:
-                h = await self._column(az, lo, hi, prev_h, floor, ceiling)
+                h = await self._column(az, lo, hi, start_h, floor, ceiling)
                 if h is not None:
                     prev_h = h
             self._publish_profile()
@@ -829,6 +877,8 @@ def snapshot_of(sc: dict) -> dict | None:
 
 
 def scan_summary(sc: dict) -> dict:
+    p = sc.get("params") or {}
     return {k: sc.get(k) for k in ("id", "siteId", "siteName", "started", "finished", "status", "partial")} | {
-        "frames": len(sc.get("frames") or []), "params": sc.get("params"), "resumable": resumable(sc)}
+        "frames": len(sc.get("frames") or []), "params": {k: v for k, v in p.items() if k != "line"},
+        "mode": "refine" if refining(p) else "map", "resumable": resumable(sc)}
 
