@@ -2,6 +2,24 @@
 
 export type HorizonPoint = { az: number; alt: number };
 
+/**
+ * Something in the sky above the horizon line with open sky below it: a tree's canopy, a cable (obstructions.ts).
+ * `area`: a polygon of az/alt vertices; `line`: a polyline `width` degrees wide on the sky (a cable). Azimuths run
+ * on from one vertex to the next (350 → 365, through north), the first in [0, 360).
+ * `degraded`: the time behind it is still usable, only marked (a cable far out of focus costs a share of the light
+ * and adds a streak); `blocked`: not usable, as below the horizon.
+ */
+export type ObstructionMode = "degraded" | "blocked";
+export type Obstruction = {
+  id: string;
+  label: string;
+  mode: ObstructionMode;
+  shape: "area" | "line";
+  points: HorizonPoint[];
+  /** `line` only: degrees across, on the sky. */
+  width?: number;
+};
+
 export type Site = {
   id: string;
   name: string;
@@ -13,6 +31,8 @@ export type Site = {
   minAlt: number;
   /** Optional per-azimuth obstruction profile, linearly interpolated (wraps at 360°). */
   horizon: HorizonPoint[];
+  /** Obstructions above the horizon line, with sky below them (cables, overhanging branches). */
+  obstructions?: Obstruction[];
   isDefault: boolean;
   notes: string;
   /** YYYY-MM-DD: frames before it don't calibrate this site's sky (the scope moved, the lighting changed). */

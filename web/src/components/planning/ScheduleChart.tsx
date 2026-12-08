@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { filterColor } from "@/lib/format";
 import type { SeriesPoint } from "@/lib/planning/series";
+import { zoneSegments } from "./AltitudeChart";
 import styles from "./charts.module.css";
 import sched from "./schedule.module.css";
 
@@ -19,7 +20,8 @@ export type ChartTarget = { key: string; title: string; points: SeriesPoint[] };
 /**
  * The night schedule over one night: every scheduled target's altitude (thin, all night), drawn thick
  * and coloured by filter while it is the one being shot; its usable floor (site floor and horizon at its
- * azimuth) dotted during its block; darkness and twilight bands; cloudy forecast hours hatched.
+ * azimuth) dotted during its block; darkness and twilight bands; cloudy forecast hours hatched. Where a block's
+ * target is behind a zone above the horizon (a cable: degraded, still shot), its line is underlined in amber.
  */
 export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: ChartTarget[]; blocks: ChartBlock[]; cloudy: { start: number; end: number }[]; gaps: { start: number; end: number }[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -101,11 +103,17 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
           if (!tg) return null;
           const pts = within(tg.points, b.start, b.end);
           const peak = pts.reduce((a, p) => (p.alt > a.alt ? p : a), pts[0] ?? tg.points[0]);
+          const zoned = zoneSegments(pts);
           return (
             <g key={`${b.key}-${b.start}`}>
               <rect x={x(b.start)} y={M.t} width={Math.max(0, x(b.end) - x(b.start))} height={H - M.t - M.b} className={sched.blockBand} />
               <line x1={x(b.start)} x2={x(b.start)} y1={M.t} y2={H - M.b} className={sched.blockEdge} />
               <path d={path(pts, (p) => p.floor)} className={styles.floor} />
+              {zoned.map((z) => (
+                <path key={z.pts[0].t} d={path(z.pts, (p) => p.alt)} className={z.mode === "blocked" ? styles.zoneBlocked : styles.zoneDegraded}>
+                  <title>{`Behind ${z.label || "a zone"} (${z.mode})`}</title>
+                </path>
+              ))}
               {b.segments.map((s) => (
                 <path key={s.start} d={path(within(tg.points, s.start, s.end), (p) => p.alt)} className={sched.segment} style={{ stroke: filterColor(s.letter) }} />
               ))}
@@ -139,7 +147,7 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
                       const tg = targets.find((t) => t.key === current.key)!;
                       const p = near(tg.points, hoverT);
                       const seg = current.segments.find((s) => hoverT >= s.start && hoverT < s.end);
-                      return `${current.title}${seg ? ` (${seg.letter})` : ""} ${p.alt.toFixed(0)}° az ${p.az.toFixed(0)}°, floor ${p.floor.toFixed(0)}°`;
+                      return `${current.title}${seg ? ` (${seg.letter})` : ""} ${p.alt.toFixed(0)}° az ${p.az.toFixed(0)}°, floor ${p.floor.toFixed(0)}°${p.zone ? `, behind ${p.zone.label || "a zone"} (${p.zone.mode})` : ""}`;
                     })()
                   : "nothing scheduled"
               }`

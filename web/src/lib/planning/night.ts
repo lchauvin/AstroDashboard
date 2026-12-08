@@ -15,7 +15,11 @@
 import { Body, Equator, Horizon, Illumination, MoonPhase, Observer, SearchAltitude, SiderealTime } from "astronomy-engine";
 
 import { angularSeparation } from "@/lib/astro/angles";
+import { blockedAt } from "./obstructions";
 import type { HorizonPoint, Site } from "./types";
+
+/** What decides whether a pointing is usable at a site: its floor, its horizon profile and its blocked zones. */
+export type HorizonRule = Pick<Site, "minAlt" | "horizon" | "obstructions">;
 
 const DEG = Math.PI / 180;
 
@@ -122,6 +126,11 @@ export function horizonAt(site: Pick<Site, "minAlt" | "horizon">, az: number): n
   return Math.max(site.minAlt, alt);
 }
 
+/** Usable: above the floor and the horizon profile, and not behind a blocked zone (a degraded one still counts). */
+export function usableAt(rule: HorizonRule, alt: number, az: number): boolean {
+  return alt >= rule.minAlt && alt >= horizonAt(rule, az) && !blockedAt(rule.obstructions, alt, az);
+}
+
 export type TargetSample = {
   t: number;
   alt: number;
@@ -130,23 +139,23 @@ export type TargetSample = {
   moonSep: number;
 };
 
-/** The usable samples of one night for one target (dark, and above the horizon mask). */
-export function usableSamples(grid: NightGrid, site: Pick<Site, "minAlt" | "horizon">, ra: number, dec: number): TargetSample[] {
+/** The usable samples of one night for one target (dark, above the horizon mask, not behind a blocked zone). */
+export function usableSamples(grid: NightGrid, site: HorizonRule, ra: number, dec: number): TargetSample[] {
   const out: TargetSample[] = [];
   for (const s of grid.samples) {
     const { alt, az } = altAz(s.lst, ra, dec, grid.site.lat);
-    if (alt < site.minAlt || alt < horizonAt(site, az)) continue;
+    if (!usableAt(site, alt, az)) continue;
     out.push({ t: s.t, alt, az, moonAlt: s.moonAlt, moonSep: s.moonAlt > 0 ? angularSeparation(ra, dec, s.moonRa, s.moonDec) : 180 });
   }
   return out;
 }
 
 /** Usable hours only (no moon work), for season strips and 30/60/90-day sums. */
-export function usableHours(grid: NightGrid, site: Pick<Site, "minAlt" | "horizon">, ra: number, dec: number): number {
+export function usableHours(grid: NightGrid, site: HorizonRule, ra: number, dec: number): number {
   let n = 0;
   for (const s of grid.samples) {
     const { alt, az } = altAz(s.lst, ra, dec, grid.site.lat);
-    if (alt >= site.minAlt && alt >= horizonAt(site, az)) n++;
+    if (usableAt(site, alt, az)) n++;
   }
   return (n * grid.stepMinutes) / 60;
 }

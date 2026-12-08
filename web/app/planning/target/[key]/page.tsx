@@ -57,6 +57,9 @@ export default async function TargetPlanPage({ params, searchParams }: { params:
   const { rig, skies, tonight } = result;
   const cal = result.calibration;
   const series = nightSeries(site, tonight, p.ra, p.dec);
+  // Usable time spent behind a degraded zone (a cable): still counted, but worth knowing.
+  const behind = series.filter((pt) => pt.sunAlt < -18 && pt.alt >= pt.floor && pt.zone?.mode === "degraded");
+  const behindLabels = [...new Set(behind.map((pt) => pt.zone!.label || "a degraded zone"))];
   const q = `?site=${site.id}&date=${date}`;
 
   const shownLetters = p.relevant.filter((l) => rig.filters[l]);
@@ -112,7 +115,9 @@ export default async function TargetPlanPage({ params, searchParams }: { params:
         <div className={styles.sectionHead}>
           <h2 className="section-title">The night of {new Date(`${date}T12:00:00`).toLocaleDateString("en-CA", { month: "long", day: "numeric" })}</h2>
           <p className={styles.sectionNote}>
-            {p.tonightHours.toFixed(1)} usable hours at {site.name} (dark, above {site.minAlt}°{site.horizon.length ? " and the horizon profile" : ""}). {p.advice}
+            {p.tonightHours.toFixed(1)} usable hours at {site.name} (dark, above {site.minAlt}°{site.horizon.length ? " and the horizon profile" : ""}
+            {site.obstructions?.some((z) => z.mode === "blocked") ? ", clear of the blocked zones" : ""}).
+            {behind.length ? ` ${hm((behind.length * 10) / 60)} of it behind ${behindLabels.join(", ")} (degraded: less light, maybe a streak).` : ""} {p.advice}
           </p>
         </div>
         <div className="framed" style={{ padding: "18px 20px" }}>

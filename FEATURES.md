@@ -184,8 +184,8 @@ with backoff (§5.3).
   sequence**.
 - **Unsafe** when PHD2's guide star is lost for most of the last minute, or dimmed under half of its clear-sky brightness
   (thin cloud and haze). **Clear again** after 2 minutes of steady guiding (with hysteresis).
-- **Never unsafe without evidence**: the mount below the site's horizon profile counts as an obstruction, not cloud, and a
-  long unsafe spell gives up. **Report clear** on the Live bar overrides it.
+- **Never unsafe without evidence**: the mount below the site's horizon profile, or pointed into one of its zones above
+  the horizon (a cable, branches), counts as an obstruction, not cloud, and a long unsafe spell gives up. **Report clear** on the Live bar overrides it.
 - Runs in its own supervised process: it keeps answering NINA if the engine is stopped and says clear then. A scheduled
   task starts it at logon.
 - If NINA drops the device during a sequence, the engine reconnects it and notifies your phone (ntfy).
@@ -274,6 +274,11 @@ Moves frames from the download folder into the library during the night (§5.1�
   longitude, a zero elevation and an existing site nearby.
 - **Suggest sites from my data**: clusters of your sessions' coordinates.
 - **Horizon profile editor**: a minimum altitude plus a profile per azimuth. **Use learned horizon** from Diagnostics.
+- **Zones above the horizon**: a cable or branches with open sky below them, which a horizon line can't describe. An
+  area (a polygon) or a cable (a line, its width in degrees on the sky). Each one is **degraded** (the time behind it
+  still counts, marked on the altitude and schedule charts, on the schedule's blocks and on the target page) or
+  **blocked** (that time is not usable, as below the horizon). Drawn on a scan's panorama, or typed in as a box. Shown
+  on the profile's polar preview.
 - **Horizon scan with the telescope** (*Scan with the telescope…*):
   - The mount steps around the horizon taking short NINA snapshots, which are not saved. The first frame is plate solved
     to find which way is up and to correct the pointing.
@@ -282,6 +287,8 @@ Moves frames from the download folder into the library during the night (§5.1�
     Center on it, or with the mount set up elsewhere.
   - The **live panorama** shows the frames reprojected on an az × alt grid. Click a frame to open it.
   - Correct the result with **brushes** and a **line tool**, with undo and redo, then **use it in the profile**.
+  - Draw **zones above the horizon** with the **Zone** tool (click the corners) and the **Cable** tool (click along it,
+    set its width). Drag a point to move it, right-click to delete it, Esc to cancel a zone in progress.
   - **Resume** a failed, cancelled or interrupted scan where it stopped.
   - **Refine the current line**: each column starts with a frame centred on the existing line. Each azimuth is then marked
     confirmed (within about 0.3°), too low (the obstruction is higher) or too high (sky below it), in a strip along the

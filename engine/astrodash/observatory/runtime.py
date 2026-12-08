@@ -666,7 +666,8 @@ class Observatory:
             log.warning("sky monitor: %s", self.sky.log[-1]["message"])
 
     def _obstruction(self) -> str | None:
-        """What the mount points at when that is below the site's horizon profile (Settings › Sites), else None.
+        """What the mount points at when that is below the site's horizon profile or in one of its zones above it
+        (Settings › Sites: a cable, branches), else None.
 
         The site is the one nearest the mount's own coordinates, else the default site."""
         mount = self.equipment.get("mount")
@@ -679,11 +680,17 @@ class Observatory:
         rows = sites()
         lat, lon = eq._num(eq._pick(mount, "SiteLatitude")), eq._num(eq._pick(mount, "SiteLongitude"))
         site = nearest_site(rows, lat, lon) or next((r for r in rows if r.get("isDefault")), rows[0] if rows else None)
-        horizon = sky.horizon_at((site or {}).get("horizon") or [], az)
-        if site is None or horizon is None or alt >= horizon:
+        if site is None:
             return None
-        return (f"The mount points below the horizon of {site.get('name') or 'the site'} "
-                f"(altitude {alt:.0f}° at azimuth {az:.0f}°, horizon {horizon:.0f}°)")
+        horizon = sky.horizon_at(site.get("horizon") or [], az)
+        if horizon is not None and alt < horizon:
+            return (f"The mount points below the horizon of {site.get('name') or 'the site'} "
+                    f"(altitude {alt:.0f}° at azimuth {az:.0f}°, horizon {horizon:.0f}°)")
+        zone = sky.obstruction_at(site.get("obstructions") or [], alt, az)
+        if zone is None:
+            return None
+        return (f"The mount points at {zone.get('label') or 'a zone'} ({zone.get('mode') or 'degraded'}) of "
+                f"{site.get('name') or 'the site'} (altitude {alt:.0f}° at azimuth {az:.0f}°)")
 
     # ------------------------------------------------------------------ snapshot
 

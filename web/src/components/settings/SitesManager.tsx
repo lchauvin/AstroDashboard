@@ -7,10 +7,12 @@ import { Download, FileUp, MapPin, Plus, ScanLine, Star, Trash2, Upload } from "
 
 import { readFrameSite, type FrameSite } from "@/lib/planning/frameHeader";
 import { BORTLE_BANDS, bortleFromSqm, distanceKm, formatLatLon, parseLatLon, sqmFromBortle } from "@/lib/planning/sites";
-import type { HorizonPoint, Site } from "@/lib/planning/types";
+import { zoneOutline } from "@/lib/planning/obstructions";
+import type { HorizonPoint, Obstruction, Site } from "@/lib/planning/types";
 import { LiveModal } from "../live/LiveModal";
 import { Marks } from "../ui";
 import { HorizonScan, type ScanLimits } from "./HorizonScan";
+import { ObstructionList } from "./ObstructionList";
 import type { Suggestion } from "./SitesMap";
 import styles from "./settings.module.css";
 
@@ -28,6 +30,7 @@ type Draft = {
   sqm: string;
   minAlt: string;
   horizon: HorizonPoint[];
+  obstructions: Obstruction[];
   isDefault: boolean;
   notes: string;
   calibrateSince: string;
@@ -36,7 +39,7 @@ type Draft = {
 
 const DEFAULT_LIMITS: ScanLimits = { floor: 10, noGo: [] };
 
-const emptyDraft = (lat = "", lon = ""): Draft => ({ id: null, name: "", lat, lon, elevation: "", sqm: "18", minAlt: "20", horizon: [], isDefault: false, notes: "", calibrateSince: "", scanLimits: DEFAULT_LIMITS });
+const emptyDraft = (lat = "", lon = ""): Draft => ({ id: null, name: "", lat, lon, elevation: "", sqm: "18", minAlt: "20", horizon: [], obstructions: [], isDefault: false, notes: "", calibrateSince: "", scanLimits: DEFAULT_LIMITS });
 const fromSite = (s: Site): Draft => ({
   id: s.id,
   name: s.name,
@@ -46,6 +49,7 @@ const fromSite = (s: Site): Draft => ({
   sqm: String(s.sqm),
   minAlt: String(s.minAlt),
   horizon: s.horizon,
+  obstructions: s.obstructions ?? [],
   isDefault: s.isDefault,
   notes: s.notes,
   calibrateSince: s.calibrateSince ?? "",
@@ -104,6 +108,7 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
         sqm: Number(draft.sqm),
         minAlt: Number(draft.minAlt),
         horizon: draft.horizon,
+        obstructions: draft.obstructions,
         isDefault: draft.isDefault,
         notes: draft.notes,
         calibrateSince: draft.calibrateSince || null,
@@ -331,7 +336,7 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
 
             <div className={styles.field}>
               <span>Horizon profile (optional): obstruction altitude by azimuth, interpolated</span>
-              <HorizonEditor points={draft.horizon} minAlt={Number(draft.minAlt) || 0} learned={learnedBins} onChange={(horizon) => setDraft({ ...draft, horizon })} />
+              <HorizonEditor points={draft.horizon} minAlt={Number(draft.minAlt) || 0} learned={learnedBins} zones={draft.obstructions} onChange={(horizon) => setDraft({ ...draft, horizon })} />
               <div className={styles.rowActions}>
                 <button
                   type="button"
@@ -361,6 +366,16 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
               </div>
             </div>
 
+            <div className={styles.field}>
+              <span>Above the horizon (optional): cables, branches, with sky below them</span>
+              <ObstructionList zones={draft.obstructions} onChange={(obstructions) => setDraft({ ...draft, obstructions })} allowBox />
+              <p className={styles.hint}>
+                Draw them on a scan&apos;s panorama (Zone and Cable tools), or type a box in. Degraded: the time behind it still counts and
+                is marked on the charts and in the schedule (a cable far out of focus costs some light and may streak the frames).
+                Blocked: that time is not usable, as below the horizon. The sky monitor never takes a star lost behind either for cloud.
+              </p>
+            </div>
+
             {scanning && draft.id ? (
               <LiveModal title={`Horizon scan · ${draft.name}`} onClose={() => setScanning(false)}>
                 <HorizonScan
@@ -370,6 +385,8 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
                   learned={learned}
                   limits={draft.scanLimits}
                   onLimits={(scanLimits) => setDraft((d) => (d ? { ...d, scanLimits } : d))}
+                  zones={draft.obstructions}
+                  onZones={(obstructions) => setDraft((d) => (d ? { ...d, obstructions } : d))}
                   onUse={(horizon) => {
                     setDraft((d) => (d ? { ...d, horizon } : d));
                     setScanning(false);
@@ -416,6 +433,7 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
                   {s.elevation != null ? ` · ${Math.round(s.elevation)} m` : ""}
                   <br />
                   SQM {s.sqm.toFixed(2)} · Bortle {b.class} · floor {s.minAlt}°{s.horizon.length ? ` + ${s.horizon.length}-point profile` : ""}
+                  {s.obstructions?.length ? ` + ${s.obstructions.length} zone${s.obstructions.length === 1 ? "" : "s"} above it` : ""}
                   {m?.lSqm != null ? ` · measured ≈ ${m.lSqm.toFixed(2)}` : ""}
                   <br />
                   {s.nights ?? 0} night{s.nights === 1 ? "" : "s"} shot{s.lastNight ? ` · last ${s.lastNight}` : ""}
@@ -483,8 +501,8 @@ export function SitesManager({ sites, suggestions, learned, sky }: { sites: Site
   );
 }
 
-/** Points table plus a small polar preview (N up, E left, as seen looking up). */
-function HorizonEditor({ points, minAlt, learned, onChange }: { points: HorizonPoint[]; minAlt: number; learned: LearnedBin[]; onChange: (p: HorizonPoint[]) => void }) {
+/** Points table plus a small polar preview (N up, E left, as seen looking up), the zones above the horizon on it. */
+function HorizonEditor({ points, minAlt, learned, zones, onChange }: { points: HorizonPoint[]; minAlt: number; learned: LearnedBin[]; zones: Obstruction[]; onChange: (p: HorizonPoint[]) => void }) {
   const [showAll, setShowAll] = useState(false);
   const set = (i: number, patch: Partial<HorizonPoint>) => onChange(points.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const S = 120;
@@ -510,11 +528,16 @@ function HorizonEditor({ points, minAlt, learned, onChange }: { points: HorizonP
   });
   return (
     <div className={styles.horizon}>
-      <svg width={S} height={S} role="img" aria-label="Horizon profile preview (dotted: the learned horizon)">
+      <svg width={S} height={S} role="img" aria-label="Horizon profile preview (dotted: the learned horizon; amber and red: zones above it)">
         <circle cx={C} cy={C} r={R} className={styles.hRing} />
         <circle cx={C} cy={C} r={(R * 60) / 90} className={styles.hRing} />
         <circle cx={C} cy={C} r={(R * 30) / 90} className={styles.hRing} />
         <path d={`M${ring.map(([x, y]) => `${x},${y}`).join(" L")} Z`} className={styles.hSky} />
+        {zones.map((z) => (
+          <path key={z.id} d={polarRings(zoneOutline(z, 4), xy)} fillRule="nonzero" className={z.mode === "blocked" ? styles.hZoneBlocked : styles.hZoneDegraded}>
+            <title>{`${z.label || (z.shape === "line" ? "Cable" : "Zone")} (${z.mode})`}</title>
+          </path>
+        ))}
         {learned.map((b) => {
           if (b.horizon == null) return null;
           const pts = [0, 0.5, 1].map((t) => xy(b.az + b.width * t, b.horizon as number));
@@ -550,4 +573,23 @@ function HorizonEditor({ points, minAlt, learned, onChange }: { points: HorizonP
       </div>
     </div>
   );
+}
+
+/** Rings in az/alt as one SVG path on the polar preview, each edge cut every 2° of azimuth (straight in az/alt is
+ *  curved here). */
+function polarRings(rings: HorizonPoint[][], xy: (az: number, alt: number) => number[]): string {
+  return rings
+    .map((ring) => {
+      const out: string[] = [];
+      ring.forEach((p, i) => {
+        const q = ring[(i + 1) % ring.length];
+        const n = Math.max(1, Math.ceil(Math.abs(q.az - p.az) / 2));
+        for (let k = 0; k < n; k++) {
+          const [x, y] = xy(p.az + ((q.az - p.az) * k) / n, p.alt + ((q.alt - p.alt) * k) / n);
+          out.push(`${out.length ? "L" : "M"}${x},${y}`);
+        }
+      });
+      return `${out.join(" ")} Z`;
+    })
+    .join(" ");
 }

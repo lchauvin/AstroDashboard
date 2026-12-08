@@ -14,7 +14,9 @@ const time = (ms: number) => new Date(ms).toLocaleTimeString("en-CA", { hour: "2
 /**
  * One night: target altitude (accent), moon altitude (dashed, context), the usable
  * floor at the target's azimuth (dotted), twilight and darkness bands, and the
- * usable time filled under the target line. Single axis, degrees.
+ * usable time filled under the target line. Where the target is behind a zone above
+ * the horizon (a cable, branches), its line is underlined: amber when degraded (still
+ * usable), red when blocked. Single axis, degrees.
  */
 export function AltitudeChart({ points, title }: { points: SeriesPoint[]; title: string }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -44,13 +46,15 @@ export function AltitudeChart({ points, title }: { points: SeriesPoint[]; title:
   const usable: SeriesPoint[][] = [];
   let run: SeriesPoint[] = [];
   for (const p of points) {
-    if (p.sunAlt < -18 && p.alt >= p.floor) run.push(p);
+    if (p.sunAlt < -18 && p.alt >= p.floor && p.zone?.mode !== "blocked") run.push(p);
     else if (run.length) {
       usable.push(run);
       run = [];
     }
   }
   if (run.length) usable.push(run);
+  // Runs of the line behind a zone (each one point either side, so a lone sample still shows), above the floor.
+  const zoned = zoneSegments(points);
 
   const ticks: number[] = [];
   const first = new Date(t0);
@@ -100,6 +104,11 @@ export function AltitudeChart({ points, title }: { points: SeriesPoint[]; title:
         ))}
         <path d={line((p) => p.floor)} className={styles.floor} />
         {moonPath.trim() ? <path d={moonPath} className={styles.moonLine} /> : null}
+        {zoned.map((z) => (
+          <path key={z.pts[0].t} d={z.pts.map((p, i) => `${i ? "L" : "M"}${r(x(p.t))},${r(y(p.alt))}`).join(" ")} className={z.mode === "blocked" ? styles.zoneBlocked : styles.zoneDegraded}>
+            <title>{`Behind ${z.label || "a zone"} (${z.mode})`}</title>
+          </path>
+        ))}
         <path d={line((p) => p.alt)} className={styles.targetLine} />
         {hp ? (
           <g>
@@ -122,12 +131,47 @@ export function AltitudeChart({ points, title }: { points: SeriesPoint[]; title:
         <span>
           <i className={styles.keyUsable} /> Usable (dark, above the floor)
         </span>
+        {zoned.some((z) => z.mode === "degraded") ? (
+          <span>
+            <i className={styles.keyZoneDegraded} /> Behind a degraded zone (still usable)
+          </span>
+        ) : null}
+        {zoned.some((z) => z.mode === "blocked") ? (
+          <span>
+            <i className={styles.keyZoneBlocked} /> Behind a blocked zone
+          </span>
+        ) : null}
         <span className={styles.readout} aria-live="polite">
           {hp
-            ? `${time(hp.t)} · ${title} ${hp.alt.toFixed(0)}° az ${hp.az.toFixed(0)}° · moon ${hp.moonAlt > 0 ? `${hp.moonAlt.toFixed(0)}°` : "down"} · sun ${hp.sunAlt.toFixed(0)}°`
+            ? `${time(hp.t)} · ${title} ${hp.alt.toFixed(0)}° az ${hp.az.toFixed(0)}°${hp.zone && hp.alt >= hp.floor ? ` behind ${hp.zone.label || "a zone"} (${hp.zone.mode})` : ""} · moon ${hp.moonAlt > 0 ? `${hp.moonAlt.toFixed(0)}°` : "down"} · sun ${hp.sunAlt.toFixed(0)}°`
             : "Hover the chart for values"}
         </span>
       </figcaption>
     </figure>
   );
 }
+
+/** Stretches of the night the target spends behind a zone above the floor, each with a point either side (the line
+ *  is underlined from half a step before to half a step after). */
+export function zoneSegments(points: SeriesPoint[]): { label: string; mode: "degraded" | "blocked"; pts: SeriesPoint[] }[] {
+  const out: { label: string; mode: "degraded" | "blocked"; pts: SeriesPoint[] }[] = [];
+  let cur: { label: string; mode: "degraded" | "blocked"; pts: SeriesPoint[] } | null = null;
+  points.forEach((p, i) => {
+    const z = p.zone && p.alt >= p.floor ? p.zone : null;
+    if (z && cur && cur.label === z.label && cur.mode === z.mode) {
+      cur.pts.push(p);
+      return;
+    }
+    if (cur) {
+      cur.pts.push(mid(cur.pts[cur.pts.length - 1], p));
+      cur = null;
+    }
+    if (z) {
+      cur = { label: z.label, mode: z.mode, pts: [i > 0 ? mid(points[i - 1], p) : p, p] };
+      out.push(cur);
+    }
+  });
+  return out;
+}
+
+const mid = (a: SeriesPoint, b: SeriesPoint): SeriesPoint => ({ ...a, t: (a.t + b.t) / 2, alt: (a.alt + b.alt) / 2 });

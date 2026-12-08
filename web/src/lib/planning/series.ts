@@ -3,7 +3,8 @@
 import { Body, Equator, Horizon, Observer } from "astronomy-engine";
 
 import { horizonAt, localNoon, type NightGrid } from "./night";
-import type { Site } from "./types";
+import { obstructionAt } from "./obstructions";
+import type { ObstructionMode, Site } from "./types";
 
 export type SeriesPoint = {
   t: number;
@@ -13,6 +14,9 @@ export type SeriesPoint = {
   sunAlt: number;
   /** Minimum usable altitude at the target's azimuth (floor + horizon profile). */
   floor: number;
+  /** The zone above the horizon the target is behind (a cable, branches), null in open sky. A blocked one makes the
+   *  time unusable; a degraded one only marks it. */
+  zone: { label: string; mode: ObstructionMode } | null;
 };
 
 export function nightSeries(site: Site, grid: NightGrid, ra: number, dec: number, stepMinutes = 10): SeriesPoint[] {
@@ -27,6 +31,7 @@ export function nightSeries(site: Site, grid: NightGrid, ra: number, dec: number
     const h = Horizon(when, obs, ra / 15, dec, "normal");
     const moon = Equator(Body.Moon, when, obs, true, true);
     const sun = Equator(Body.Sun, when, obs, true, true);
+    const z = obstructionAt(site.obstructions, h.altitude, h.azimuth);
     out.push({
       t,
       alt: h.altitude,
@@ -34,6 +39,7 @@ export function nightSeries(site: Site, grid: NightGrid, ra: number, dec: number
       moonAlt: Horizon(when, obs, moon.ra, moon.dec, "normal").altitude,
       sunAlt: Horizon(when, obs, sun.ra, sun.dec, "normal").altitude,
       floor: horizonAt(site, h.azimuth),
+      zone: z ? { label: z.label, mode: z.mode } : null,
     });
   }
   return out;

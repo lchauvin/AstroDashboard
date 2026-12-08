@@ -491,3 +491,30 @@
 .nowrap {
   white-space: nowrap;
 }
+
+/* Zones above the horizon line drawn on the panorama: degraded (amber) or blocked (red), hatched. */
+.swZoneDegraded {
+  background: repeating-linear-gradient(135deg, var(--status-warn) 0 2px, transparent 2px 5px);
+  border: 1px solid var(--status-warn);
+}
+
+.swZoneBlocked {
+  background: repeating-linear-gradient(135deg, var(--status-bad) 0 2px, transparent 2px 5px);
+  border: 1px solid var(--status-bad);
+}
+
+.zones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.cableWidth {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-left: 6px;
+}

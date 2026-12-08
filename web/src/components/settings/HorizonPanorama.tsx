@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { simplify, strokeEdits, unwrapFrom, type FineSample, type HorizonEdit } from "@/lib/planning/horizonEdit";
-import type { HorizonPoint } from "@/lib/planning/types";
+import { newZoneId, unwrapPoints, zoneCentre, zoneOutline } from "@/lib/planning/obstructions";
+import type { HorizonPoint, Obstruction } from "@/lib/planning/types";
 import styles from "./horizonScan.module.css";
 
 export type ScanFrame = {
@@ -20,8 +21,8 @@ export type ScanFrame = {
   bins?: { az: number; top: number; bottom: number; cells: [number, number, "sky" | "low" | "blocked" | null][]; edge: number | null }[];
 };
 
-export type Tool = "pan" | "raise" | "lower" | "line";
-export type Layers = { tiles: boolean; mask: boolean; pointing: boolean; skipped: boolean; site: boolean; learned: boolean; check: boolean };
+export type Tool = "pan" | "raise" | "lower" | "line" | "zone" | "cable";
+export type Layers = { tiles: boolean; mask: boolean; pointing: boolean; skipped: boolean; site: boolean; learned: boolean; check: boolean; zones: boolean };
 /** Refining a line: what the scan says of it in a bin (engine horizon_geometry.check_line). */
 export type Verdict = "ok" | "higher" | "lower" | "unsure";
 export type CheckBin = { az: number; line: number | null; verdict: Verdict | null; diff: number | null };
@@ -31,6 +32,8 @@ type LearnedBin = { az: number; width: number; horizon: number | null };
 const HEIGHT = 360;
 const HANDLE_PX = 7;
 const CLICK_SLOP_PX = 6; // a press that moves less than this is a click (open the frame), not a pan
+const wrap180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
+const isZoneTool = (t: Tool) => t === "zone" || t === "cable";
 
 /** A pointer's position in the canvas's own pixels (the ones it draws in). Under the desktop body zoom (global.css)
  *  the bounding rect and clientX are on-screen pixels, 1.25× the canvas's: scaled back by its layout width. */
@@ -45,7 +48,9 @@ function canvasXY(cv: HTMLCanvasElement, e: { clientX: number; clientY: number }
  * The scan's live panorama on a canvas: the frames reprojected on an az × alt grid (azimuth unwrapped from the
  * scan's start, wrapping round 360°), the obstruction found below the horizon line (red; amber where the sky had
  * fewer stars than expected), skipped azimuths hatched, the pointing's footprint, the site's current and learned
- * horizons. Drag to pan, wheel to zoom; the brushes and the line tool correct the profile.
+ * horizons, the zones above the horizon (a cable, branches: amber when degraded, red when blocked). Drag to pan,
+ * wheel to zoom; the brushes and the line tool correct the profile; the zone and cable tools draw zones (click the
+ * corners or along the cable, double-click to finish) and move their points.
  */
 export function HorizonPanorama({
   scanId,
@@ -67,6 +72,9 @@ export function HorizonPanorama({
   focus,
   onEdits,
   onOpenFrame,
+  zones,
+  onZones,
+  cableWidth,
 }: {
   scanId: string;
   frames: ScanFrame[];
@@ -91,6 +99,11 @@ export function HorizonPanorama({
   focus?: { az: number; alt: number; key: number } | null;
   onEdits: (edits: HorizonEdit[]) => void;
   onOpenFrame: (n: number) => void;
+  /** The site's zones above the horizon (drawn, and edited with the zone and cable tools). */
+  zones: Obstruction[];
+  onZones: (zones: Obstruction[]) => void;
+  /** The cable tool's width, degrees on the sky. */
+  cableWidth: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -103,10 +116,14 @@ export function HorizonPanorama({
     | { kind: "pan"; x: number; y: number; view: View; moved: boolean }
     | { kind: "stroke"; samples: HorizonPoint[] }
     | { kind: "handle"; i: number; points: HorizonPoint[]; at: HorizonPoint }
+    | { kind: "vertex"; zi: number; vi: number; k: number; at: HorizonPoint }
     | null
   >(null);
-  const [preview, setPreview] = useState<{ samples?: HorizonPoint[]; handle?: { i: number; at: HorizonPoint } } | null>(null);
+  const [preview, setPreview] = useState<{ samples?: HorizonPoint[]; handle?: { i: number; at: HorizonPoint }; vertex?: { zi: number; vi: number; at: HorizonPoint } } | null>(null);
   const [hover, setHover] = useState<{ az: number; alt: number } | null>(null);
+  // A zone or cable being drawn: its points in the panorama's own (unwrapped) azimuths, and where the cursor is.
+  const [draft, setDraft] = useState<HorizonPoint[]>([]);
+  const [cursor, setCursor] = useState<HorizonPoint | null>(null);
 
   // Fit the width of the container; refit the view when the scan changes.
   useEffect(() => {
@@ -194,6 +211,29 @@ export function HorizonPanorama({
     const pts = runs.flatMap((r) => simplify(r, 0.3));
     return [...pts, ...extra].sort((a, b) => a.az - b.az);
   }, [fine, extra, tool]);
+
+  // Zones as drawn: the one whose point is being dragged, with that point where the cursor is.
+  const shown = useMemo(
+    () =>
+      zones.map((z, zi) => {
+        const pts = unwrapPoints(z.points);
+        const v = preview?.vertex;
+        return v && v.zi === zi ? { ...z, points: pts.map((p, i) => (i === v.vi ? v.at : p)) } : { ...z, points: pts };
+      }),
+    [zones, preview],
+  );
+
+  /** The copies (k: + 360·k) of an azimuth range that show in the view. */
+  const copies = useCallback(
+    (lo: number, hi: number) => {
+      const azL = view.az;
+      const azR = view.az + width / view.z;
+      const out: number[] = [];
+      for (let k = Math.floor((azL - hi) / 360); k <= Math.ceil((azR - lo) / 360); k++) out.push(k);
+      return out;
+    },
+    [view, width],
+  );
 
   // ------------------------------------------------------------------ drawing
   useEffect(() => {
@@ -379,6 +419,93 @@ export function HorizonPanorama({
       }
     }
 
+    // Zones above the horizon: filled (non-zero, a cable's bands and joints overlap), an area outlined, a cable's
+    // middle dashed; the name at the centre; the points as handles when a zone tool is on.
+    const ringsPath = (rings: HorizonPoint[][], k: number) => {
+      for (const r of rings) {
+        r.forEach((p, i) => (i ? g.lineTo((p.az + 360 * k - view.az) * view.z, yOf(p.alt)) : g.moveTo((p.az + 360 * k - view.az) * view.z, yOf(p.alt))));
+        g.closePath();
+      }
+    };
+    const drawZone = (z: Obstruction, colour: string, alpha: number, label: boolean) => {
+      const rings = zoneOutline(z);
+      if (!rings.length) return;
+      const azs = rings.flat().map((p) => p.az);
+      for (const k of copies(Math.min(...azs), Math.max(...azs))) {
+        g.save();
+        g.beginPath();
+        ringsPath(rings, k);
+        g.globalAlpha = alpha;
+        g.fillStyle = colour;
+        g.fill("nonzero");
+        g.globalAlpha = 1;
+        g.strokeStyle = colour;
+        g.lineWidth = 1.2;
+        g.beginPath();
+        if (z.shape === "line") {
+          g.setLineDash([4, 3]);
+          z.points.forEach((p, i) => (i ? g.lineTo((p.az + 360 * k - view.az) * view.z, yOf(p.alt)) : g.moveTo((p.az + 360 * k - view.az) * view.z, yOf(p.alt))));
+        } else ringsPath(rings, k);
+        g.stroke();
+        if (label && z.label) {
+          const c = zoneCentre(z);
+          g.font = "11px ui-sans-serif, system-ui, sans-serif";
+          g.fillStyle = "#fff";
+          g.textAlign = "center";
+          g.fillText(z.label, (c.az + 360 * k - view.az) * view.z, yOf(c.alt) - 4);
+        }
+        g.restore();
+      }
+    };
+    if (layers.zones) {
+      for (const z of shown) drawZone(z, z.mode === "blocked" ? C.bad : C.warn, z.mode === "blocked" ? 0.35 : 0.28, true);
+      if (isZoneTool(tool)) {
+        g.save();
+        g.strokeStyle = "#fff";
+        for (const z of shown) {
+          g.fillStyle = z.mode === "blocked" ? C.bad : C.warn;
+          const azs = z.points.map((p) => p.az);
+          for (const k of copies(Math.min(...azs), Math.max(...azs))) {
+            for (const p of z.points) {
+              const x = (p.az + 360 * k - view.az) * view.z;
+              const y = yOf(p.alt);
+              g.beginPath();
+              g.rect(x - HANDLE_PX / 2, y - HANDLE_PX / 2, HANDLE_PX, HANDLE_PX);
+              g.fill();
+              g.stroke();
+            }
+          }
+        }
+        g.restore();
+      }
+    }
+
+    // The zone or cable being drawn, with a rubber band to the cursor.
+    if (isZoneTool(tool) && draft.length) {
+      const pts = cursor ? [...draft, { az: draft[draft.length - 1].az + wrap180(cursor.az - draft[draft.length - 1].az), alt: cursor.alt }] : draft;
+      if (tool === "cable" && pts.length >= 2) drawZone({ id: "draft", label: "", mode: "degraded", shape: "line", width: cableWidth, points: pts }, C.accent, 0.25, false);
+      g.save();
+      g.strokeStyle = C.accent;
+      g.lineWidth = 1.6;
+      g.setLineDash([5, 3]);
+      g.beginPath();
+      pts.forEach((p, i) => (i ? g.lineTo((p.az - view.az) * view.z, yOf(p.alt)) : g.moveTo((p.az - view.az) * view.z, yOf(p.alt))));
+      if (tool === "zone" && pts.length >= 3) g.closePath();
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = C.accent;
+      g.strokeStyle = "#fff";
+      draft.forEach((p, i) => {
+        const x = (p.az - view.az) * view.z;
+        const y = yOf(p.alt);
+        g.beginPath();
+        g.rect(x - HANDLE_PX / 2, y - HANDLE_PX / 2, HANDLE_PX + (i === 0 && tool === "zone" ? 2 : 0), HANDLE_PX + (i === 0 && tool === "zone" ? 2 : 0));
+        g.fill();
+        g.stroke();
+      });
+      g.restore();
+    }
+
     // The pointing's footprint.
     if (layers.pointing && pointing?.footprint?.length) {
       g.save();
@@ -434,7 +561,7 @@ export function HorizonPanorama({
         g.stroke();
       });
     }
-  }, [width, view, frames, loaded, fine, layers, site, learned, pointing, preview, handles, tool, ppd, scanId, az0, span, xOf, yOf, check, res]);
+  }, [width, view, frames, loaded, fine, layers, site, learned, pointing, preview, handles, tool, ppd, scanId, az0, span, xOf, yOf, check, res, shown, copies, draft, cursor, cableWidth]);
 
   // ------------------------------------------------------------------ interaction
   useEffect(() => {
@@ -459,6 +586,67 @@ export function HorizonPanorama({
   const handleAt = (x: number, y: number) =>
     handles.findIndex((h) => Math.abs(xOf(h.az) - x) <= HANDLE_PX && Math.abs(yOf(h.alt) - y) <= HANDLE_PX);
 
+  /** The zone point under the cursor (the last drawn on top), in whichever copy of the panorama it shows. */
+  const vertexAt = (x: number, y: number): { zi: number; vi: number; k: number } | null => {
+    if (!layers.zones) return null;
+    for (let zi = shown.length - 1; zi >= 0; zi--) {
+      const pts = shown[zi].points;
+      const azs = pts.map((p) => p.az);
+      for (const k of copies(Math.min(...azs), Math.max(...azs))) {
+        const vi = pts.findIndex((p) => Math.abs((p.az + 360 * k - view.az) * view.z - x) <= HANDLE_PX && Math.abs(yOf(p.alt) - y) <= HANDLE_PX);
+        if (vi >= 0) return { zi, vi, k };
+      }
+    }
+    return null;
+  };
+
+  /** The zone or cable drawn so far becomes one of the site's (degraded at first), if it has enough points: the two
+   *  clicks of a double-click, or points closer than a click's slop, count once. */
+  const finishDraft = (pts: HorizonPoint[]) => {
+    const clean = pts.filter((p, i) => i === 0 || Math.hypot((p.az - pts[i - 1].az) * view.z, (p.alt - pts[i - 1].alt) * view.z) > CLICK_SLOP_PX);
+    const line = tool === "cable";
+    if (clean.length < (line ? 2 : 3)) {
+      setDraft(clean);
+      return;
+    }
+    const n = zones.filter((z) => z.shape === (line ? "line" : "area")).length + 1;
+    const points = unwrapPoints(clean).map((p) => ({ az: Math.round(p.az * 100) / 100, alt: Math.round(p.alt * 100) / 100 }));
+    onZones([
+      ...zones,
+      line
+        ? { id: newZoneId(), label: `Cable ${n}`, mode: "degraded", shape: "line", width: cableWidth, points }
+        : { id: newZoneId(), label: `Zone ${n}`, mode: "degraded", shape: "area", points },
+    ]);
+    setDraft([]);
+    setCursor(null);
+  };
+
+  // Another tool: the drawing in progress is dropped.
+  useEffect(() => {
+    setDraft([]);
+    setCursor(null);
+  }, [tool]);
+
+  // While drawing: Esc drops it (and only it: the dialog around stays open), Enter finishes it, Backspace takes the
+  // last point back.
+  const finishRef = useRef(finishDraft);
+  finishRef.current = finishDraft;
+  useEffect(() => {
+    if (!draft.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") setDraft([]);
+      else if (e.key === "Enter") finishRef.current(draft);
+      else if (e.key === "Backspace") setDraft((d) => d.slice(0, -1));
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [draft]);
+
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const { x, y } = local(e);
@@ -478,6 +666,15 @@ export function HorizonPanorama({
         return;
       }
     }
+    if (isZoneTool(tool) && !draft.length) {
+      const hit = vertexAt(x, y);
+      if (hit) {
+        const at = shown[hit.zi].points[hit.vi];
+        drag.current = { kind: "vertex", ...hit, at };
+        setPreview({ vertex: { zi: hit.zi, vi: hit.vi, at } });
+        return;
+      }
+    }
     follow.current = false;
     drag.current = { kind: "pan", x, y, view, moved: false };
   };
@@ -486,6 +683,7 @@ export function HorizonPanorama({
     const { x, y } = local(e);
     const w = toWorld(x, y);
     setHover({ az: ((w.az % 360) + 360) % 360, alt: w.alt });
+    if (isZoneTool(tool) && draft.length) setCursor({ az: w.az, alt: w.alt });
     const d = drag.current;
     if (!d) return;
     if (d.kind === "pan") {
@@ -498,6 +696,9 @@ export function HorizonPanorama({
       const az = unwrapFrom(w.az, d.samples[0].az - 180);
       d.samples.push({ az, alt: w.alt });
       setPreview({ samples: d.samples.map((s) => ({ az: s.az, alt: s.alt })) });
+    } else if (d.kind === "vertex") {
+      d.at = { az: w.az - 360 * d.k, alt: w.alt };
+      setPreview({ vertex: { zi: d.zi, vi: d.vi, at: d.at } });
     } else {
       const prev = d.points[d.i - 1];
       const next = d.points[d.i + 1];
@@ -514,6 +715,26 @@ export function HorizonPanorama({
     drag.current = null;
     setPreview(null);
     if (!d) return;
+    if (d.kind === "pan" && !d.moved && isZoneTool(tool)) {
+      // A click with a zone tool: a point more (on the first one, with 3 or more: the zone is closed).
+      const { x, y } = local(e);
+      const w = toWorld(x, y);
+      const first = draft[0];
+      if (tool === "zone" && draft.length >= 3 && Math.abs((first.az - view.az) * view.z - x) <= HANDLE_PX + 2 && Math.abs(yOf(first.alt) - y) <= HANDLE_PX + 2) {
+        finishDraft(draft);
+        return;
+      }
+      const prev = draft[draft.length - 1];
+      setDraft([...draft, { az: prev ? prev.az + wrap180(w.az - prev.az) : w.az, alt: w.alt }]);
+      setCursor({ az: w.az, alt: w.alt });
+      return;
+    }
+    if (d.kind === "vertex") {
+      const pts = unwrapPoints(zones[d.zi].points);
+      pts[d.vi] = d.at;
+      onZones(zones.map((z, i) => (i === d.zi ? { ...z, points: unwrapPoints(pts) } : z)));
+      return;
+    }
     if (d.kind === "pan") {
       if (!d.moved) {
         const { x, y } = local(e);
@@ -540,6 +761,10 @@ export function HorizonPanorama({
   };
 
   const onDouble = (e: React.MouseEvent) => {
+    if (isZoneTool(tool)) {
+      finishDraft(draft);
+      return;
+    }
     if (tool !== "line") return;
     const { x, y } = local(e);
     const w = toWorld(x, y);
@@ -549,6 +774,20 @@ export function HorizonPanorama({
   };
 
   const onContext = (e: React.MouseEvent) => {
+    if (isZoneTool(tool)) {
+      const { x, y } = local(e);
+      const hit = draft.length ? null : vertexAt(x, y);
+      if (hit) {
+        // A point less, while the zone keeps enough (an area 3, a cable 2): remove the zone itself from the list.
+        const z = zones[hit.zi];
+        if (z.points.length > (z.shape === "line" ? 2 : 3)) onZones(zones.map((q, i) => (i === hit.zi ? { ...q, points: unwrapPoints(q.points.filter((_, j) => j !== hit.vi)) } : q)));
+        e.preventDefault();
+      } else if (draft.length) {
+        setDraft((d) => d.slice(0, -1));
+        e.preventDefault();
+      }
+      return;
+    }
     if (tool !== "line") return;
     const { x, y } = local(e);
     const i = handleAt(x, y);
@@ -576,7 +815,16 @@ export function HorizonPanorama({
         aria-label="Horizon scan panorama: the frames stitched by azimuth and altitude, with the detected obstruction"
       />
       <div className={styles.panoFoot}>
-        <span>{hover ? `az ${hover.az.toFixed(1)}° · alt ${hover.alt.toFixed(1)}°` : "Drag to pan, wheel to zoom, click a frame to see it."}</span>
+        <span>
+          {hover ? `az ${hover.az.toFixed(1)}° · alt ${hover.alt.toFixed(1)}°` : "Drag to pan, wheel to zoom, click a frame to see it."}
+          {isZoneTool(tool)
+            ? draft.length
+              ? ` · ${draft.length} point${draft.length === 1 ? "" : "s"}: ${tool === "zone" ? "double-click or click the first point to close" : "double-click to finish"}, Esc to cancel, right-click takes the last one back`
+              : tool === "zone"
+                ? " · Click the corners of what hangs above the horizon."
+                : " · Click along the cable."
+            : ""}
+        </span>
         <span className={styles.panoActions}>
           {pointing ? (
             <button type="button" className={styles.link} onClick={() => { follow.current = true; setView((v) => ({ ...v })); }}>

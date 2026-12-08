@@ -23,14 +23,16 @@ selected star; PHD2 going away ends it too):
   clear-sky brightness or more over that time when that brightness is known: hysteresis against flapping.
 * no evidence means clear: guiding stopped or paused (a flip, an autofocus, a slew, you), PHD2 gone, the monitor
   off. NINA is never held on old evidence; the next guiding run brings fresh evidence.
-* obstructed: the mount points below the horizon profile of the site (Settings › Sites). A building or a tree is
-  not cloud: the monitor says clear and leaves it to the sequence's own horizon or time conditions.
+* obstructed: the mount points below the horizon profile of the site (Settings › Sites), or into one of its zones
+  above the horizon (a cable, branches: degraded or blocked). A building, a tree or a cable is not cloud: the monitor
+  says clear and leaves it to the sequence's own horizon or time conditions.
 * give up: unsafe for `giveUpMin` (2 h) without a break is more likely an obstruction the profile lacks; the
   monitor says clear until the next guiding run, so a sequence without a time limit cannot wait forever.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections import deque
 from statistics import median
@@ -69,6 +71,66 @@ def horizon_at(horizon: list[dict], az: float) -> float | None:
     return lo_alt + (hi_alt - lo_alt) * ((az - lo_az) % 360) / span
 
 
+def _wrap180(a: float) -> float:
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def _unwrapped(points: list[dict]) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for p in points or []:
+        if not (isinstance(p, dict) and "az" in p and "alt" in p):
+            continue
+        az, alt = float(p["az"]), float(p["alt"])
+        out.append((out[-1][0] + _wrap180(az - out[-1][0]) if out else az % 360.0, alt))
+    return out
+
+
+def _in_zone(z: dict, alt: float, az: float) -> bool:
+    """Inside an area (even-odd, in the az/alt plane), or within half a line's width of it on the sky (azimuth
+    shrunk by cos alt). As the web's `obstructions.ts`."""
+    line = z.get("shape") == "line"
+    pts = _unwrapped(z.get("points") or [])
+    if len(pts) < (2 if line else 3):
+        return False
+    half = max(0.0, float(z.get("width") or 0.0)) / 2 if line else 0.0
+    alts = [p[1] for p in pts]
+    if alt < min(alts) - half or alt > max(alts) + half:
+        return False
+    top = min(89.9, max(abs(min(alts) - half), abs(max(alts) + half)))
+    pad = half / max(math.cos(math.radians(top)), 0.05)
+    lo = min(p[0] for p in pts) - pad
+    x = lo + (az - lo) % 360.0
+    if x > max(p[0] for p in pts) + pad:
+        return False
+    if not line:
+        inside = False
+        for (ax, ay), (bx, by) in zip(pts, pts[-1:] + pts[:-1]):
+            if (ay > alt) != (by > alt) and x < (bx - ax) * (alt - ay) / (by - ay) + ax:
+                inside = not inside
+        return inside
+    c = max(math.cos(math.radians(alt)), 0.05)
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        ux, uy = (ax - x) * c, ay - alt
+        dx, dy = (bx - x) * c - ux, by - alt - uy
+        n2 = dx * dx + dy * dy
+        t = min(1.0, max(0.0, -(ux * dx + uy * dy) / n2)) if n2 > 0 else 0.0
+        if (ux + t * dx) ** 2 + (uy + t * dy) ** 2 <= half * half:
+            return True
+    return False
+
+
+def obstruction_at(zones: list[dict], alt: float, az: float) -> dict | None:
+    """The zone above the horizon line (Settings › Sites: a cable, branches) the pointing is behind, a blocked one
+    before a degraded one; None in open sky. Either way a star lost there is no evidence of cloud."""
+    found = None
+    for z in zones or []:
+        if isinstance(z, dict) and _in_zone(z, alt, az):
+            if z.get("mode") == "blocked":
+                return z
+            found = found or z
+    return found
+
+
 class SkyMonitor:
     """The verdict only; the runtime feeds it PHD2's events and the mount's pointing, `alpaca.py` serves it."""
 
@@ -80,7 +142,7 @@ class SkyMonitor:
         self.cloudy_since: float | None = None
         self.reason: str | None = None  # why it is unsafe
         self.gave_up = False  # unsafe too long: clear until the next guiding run
-        self.obstructed: str | None = None  # what the mount points at, when below the horizon profile
+        self.obstructed: str | None = None  # what the mount points at, when below the horizon profile or in a zone
         self.polled: dict | None = None  # NINA's last IsSafe question: {"t", "client"} (reported by the sky monitor process)
         self.server: dict = {"running": False, "port": None, "error": None, "discovery": False}
         self.reported: float | None = None  # when the sky monitor process last reported
@@ -194,7 +256,8 @@ class SkyMonitor:
     # ------------------------------------------------------------------ verdict
 
     def tick(self, now: float, s: dict, obstructed: str | None = None) -> None:
-        """Re-decide. `obstructed`: what the mount points at when it is below the horizon profile, else None."""
+        """Re-decide. `obstructed`: what the mount points at when it is below the horizon profile or in a zone above
+        it, else None."""
         self.obstructed = obstructed if s["enabled"] else None
         if not s["enabled"]:
             if not self.safe:

@@ -108,6 +108,7 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
           <div className={`${styles.big} num`}>SQM {site.sqm.toFixed(1)}</div>
           <div className={styles.small}>
             Bortle {bortle.class} · floor {site.minAlt}°{site.horizon.length ? " + horizon profile" : ""}
+            {site.obstructions?.length ? ` + ${site.obstructions.length} zone${site.obstructions.length === 1 ? "" : "s"} above it` : ""}
             {lSqm != null ? (
               <>
                 <br />

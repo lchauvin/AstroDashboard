@@ -1,13 +1,13 @@
 /**
  * A target's visibility over the year for a plan: per night, its highest altitude
  * in astronomical darkness and the hours it spends above the plan's limit (and
- * above the site's horizon profile), with the moonless share; then the windows
+ * above the site's horizon profile, not behind a blocked zone), with the moonless share; then the windows
  * of nights where it is "available" (at least `minHours` above the limit).
  *
  * Built on the planner's own night grids (night.ts), shared by every plan at a site.
  */
 
-import { altAz, grids, horizonAt, isoDate, type NightGrid } from "./night";
+import { altAz, grids, isoDate, usableAt, type HorizonRule, type NightGrid } from "./night";
 import type { Site } from "./types";
 
 export type VisNight = {
@@ -41,17 +41,17 @@ const MOONLESS_ILLUM = 0.25;
 const BRIDGE_NIGHTS = 7;
 const STEP_MIN = 20;
 
-/** The plan's altitude rule at a site: its limit replaces the site floor; the horizon profile still applies. */
-export const limitSite = (site: Site, limit: number | null | undefined) => ({ minAlt: limit ?? site.minAlt, horizon: site.horizon });
+/** The plan's altitude rule at a site: its limit replaces the site floor; the horizon profile and zones still apply. */
+export const limitSite = (site: Site, limit: number | null | undefined): HorizonRule => ({ minAlt: limit ?? site.minAlt, horizon: site.horizon, obstructions: site.obstructions });
 
-export function nightVisibility(g: NightGrid, rule: Pick<Site, "minAlt" | "horizon">, ra: number, dec: number): VisNight {
+export function nightVisibility(g: NightGrid, rule: HorizonRule, ra: number, dec: number): VisNight {
   let maxAlt = -90;
   let n = 0;
   let moonless = 0;
   for (const s of g.samples) {
     const { alt, az } = altAz(s.lst, ra, dec, g.site.lat);
     if (alt > maxAlt) maxAlt = alt;
-    if (alt >= rule.minAlt && alt >= horizonAt(rule, az)) {
+    if (usableAt(rule, alt, az)) {
       n++;
       if (!(s.moonAlt > 0) || g.moonIllum < MOONLESS_ILLUM) moonless++;
     }

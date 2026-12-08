@@ -179,3 +179,30 @@
 .laneMoon {
   fill: color-mix(in srgb, var(--color-text) 35%, transparent);
 }
+
+/* The target behind a zone above the horizon (Settings › Sites): degraded (still usable) or blocked. */
+.zoneDegraded,
+.zoneBlocked {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+  opacity: 0.45;
+}
+.zoneDegraded {
+  stroke: var(--status-warn);
+}
+.zoneBlocked {
+  stroke: var(--status-bad);
+}
+.legend i.keyZoneDegraded,
+.legend i.keyZoneBlocked {
+  height: 6px;
+  border-radius: 3px;
+  opacity: 0.6;
+}
+.legend i.keyZoneDegraded {
+  background: var(--status-warn);
+}
+.legend i.keyZoneBlocked {
+  background: var(--status-bad);
+}

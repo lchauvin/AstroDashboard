@@ -58,6 +58,27 @@ def test_normalize_site_validates():
         planning.normalize_site({"name": "x", "lat": 1, "lon": 1, "calibrateSince": "July"})
 
 
+def test_normalize_site_keeps_obstruction_zones():
+    base = {"name": "x", "lat": 1, "lon": 1}
+    assert planning.normalize_site(base)["obstructions"] == []
+    s = planning.normalize_site({**base, "obstructions": [
+        {"id": "ab12", "label": " oak ", "mode": "blocked", "shape": "area",
+         "points": [{"az": 350, "alt": 30}, {"az": 10, "alt": 30}, {"az": 370, "alt": 95}]},
+        {"id": "Bad id!", "label": "cable", "shape": "line", "width": 0.8, "points": [{"az": 100, "alt": 40}, {"az": 140, "alt": 41}]},
+    ]})
+    tree, cable = s["obstructions"]
+    assert tree["id"] == "ab12" and tree["label"] == "oak" and tree["mode"] == "blocked" and "width" not in tree
+    assert [p["az"] for p in tree["points"]] == [350, 370, 370]   # carried on through north
+    assert tree["points"][2]["alt"] == 90
+    assert cable["mode"] == "degraded" and cable["width"] == 0.8 and cable["id"] != "Bad id!"
+    with pytest.raises(ValueError):
+        planning.normalize_site({**base, "obstructions": [{"shape": "area", "points": [{"az": 1, "alt": 2}, {"az": 3, "alt": 4}]}]})
+    with pytest.raises(ValueError):
+        planning.normalize_site({**base, "obstructions": [{"shape": "line", "width": 50, "points": [{"az": 1, "alt": 2}, {"az": 3, "alt": 4}]}]})
+    with pytest.raises(ValueError):
+        planning.normalize_site({**base, "obstructions": [{"shape": "line", "points": [{"az": 1}, {"az": 3, "alt": 4}]}]})
+
+
 def test_sites_goals_settings_api(data_root, tmp_path):
     cfg = Config(data_root=data_root, db_path=tmp_path / "var" / "p.db")
     app = create_app(cfg, scan_on_start=False)

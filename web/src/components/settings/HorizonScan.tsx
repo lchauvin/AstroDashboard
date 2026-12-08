@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Brush, Eraser, Hand, Play, Redo2, RotateCcw, Spline, Square, Trash2, Undo2 } from "lucide-react";
+import { Brush, Cable, Eraser, Hand, Pentagon, Play, Redo2, RotateCcw, Spline, Square, Trash2, Undo2 } from "lucide-react";
 
 import { enginePost } from "@/lib/live";
 import { applyEdits, fineProfile, mergeIntoSite, type FineSample, type HorizonEdit, type ScanBin } from "@/lib/planning/horizonEdit";
-import type { HorizonPoint } from "@/lib/planning/types";
+import { zoneCentre } from "@/lib/planning/obstructions";
+import type { HorizonPoint, Obstruction } from "@/lib/planning/types";
 import { HorizonPanorama, type CheckBin, type Layers, type ScanFrame, type Tool, type Verdict } from "./HorizonPanorama";
+import { ObstructionList } from "./ObstructionList";
 import styles from "./horizonScan.module.css";
 
 export type ScanLimits = { floor: number; noGo: { azFrom: number; azTo: number }[] };
@@ -79,7 +81,8 @@ const fmtDuration =(s: number) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `$
 /**
  * Horizon scan (a click, never automatic): the telescope maps the site's obstructions through NINA, frame by
  * frame, while the panorama fills in. The result can be corrected by hand and goes into the site's horizon editor
- * as a draft (saved with the site).
+ * as a draft (saved with the site). Zones above the horizon (a cable, branches) are drawn on the panorama too; they
+ * go straight into the site's draft, like the mount limits.
  */
 export function HorizonScan({
   siteId,
@@ -88,6 +91,8 @@ export function HorizonScan({
   learned,
   limits,
   onLimits,
+  zones,
+  onZones,
   onUse,
 }: {
   siteId: string;
@@ -96,6 +101,9 @@ export function HorizonScan({
   learned: LearnedBin[];
   limits: ScanLimits;
   onLimits: (l: ScanLimits) => void;
+  /** The site's zones above the horizon, as in its draft. */
+  zones: Obstruction[];
+  onZones: (z: Obstruction[]) => void;
   onUse: (points: HorizonPoint[]) => void;
 }) {
   const [readiness, setReadiness] = useState<Readiness | null>(null);
@@ -113,7 +121,8 @@ export function HorizonScan({
   const [redo, setRedo] = useState<HorizonEdit[][]>([]);
   const [history, setHistory] = useState<HorizonEdit[][]>([]);
   const [tool, setTool] = useState<Tool>("pan");
-  const [layers, setLayers] = useState<Layers>({ tiles: true, mask: true, pointing: true, skipped: true, site: true, learned: false, check: true });
+  const [layers, setLayers] = useState<Layers>({ tiles: true, mask: true, pointing: true, skipped: true, site: true, learned: false, check: true, zones: true });
+  const [cableWidth, setCableWidth] = useState(0.5);
   const [focus, setFocus] = useState<{ az: number; alt: number; key: number } | null>(null);
   const [openFrame, setOpenFrame] = useState<number | null>(null);
   const [setupOpen, setSetupOpen] = useState(true);
@@ -573,11 +582,20 @@ export function HorizonScan({
                 ["raise", Brush, "Add obstruction: paint the horizon up to the cursor"],
                 ["lower", Eraser, "Clear: paint the horizon down to the cursor"],
                 ["line", Spline, "Edit the line: drag a point, double-click to add one, right-click to delete one"],
+                ["zone", Pentagon, "Zone above the horizon (branches): click its corners, double-click or click the first one to close (Esc cancels). Drag a corner to move it, right-click to delete it"],
+                ["cable", Cable, "Cable: click along it, double-click to finish (Esc cancels). Drag a point to move it, right-click to delete it"],
               ] as const).map(([t, Icon, label]) => (
                 <button key={t} type="button" className={`${styles.tool} ${tool === t ? styles.toolOn : ""}`} onClick={() => setTool(t)} title={label} aria-pressed={tool === t}>
                   <Icon size={14} strokeWidth={1.8} />
                 </button>
               ))}
+              {tool === "cable" ? (
+                <label className={styles.cableWidth} title="How wide the cable's shadow is on the sky: about the aperture's width seen from the cable, plus the cable">
+                  width
+                  <input className={styles.inputSmall} type="number" min={0.05} max={20} step={0.05} value={cableWidth}
+                    onChange={(e) => setCableWidth(Math.min(20, Math.max(0.05, Number(e.target.value) || 0.05)))} />°
+                </label>
+              ) : null}
               <span className={styles.sep} />
               <button type="button" className={styles.tool} onClick={undo} disabled={!history.length} title="Undo (Ctrl+Z)">
                 <Undo2 size={14} strokeWidth={1.8} />
@@ -597,6 +615,7 @@ export function HorizonScan({
                 ["skipped", "skipped"],
                 ["site", refineScan ? "line checked" : "current profile"],
                 ["learned", "learned"],
+                ["zones", "zones"],
                 ...(refineScan ? ([["check", "line check"]] as const) : []),
               ] as const).map(([k, label]) => (
                 <label key={k} className={styles.layer}>
@@ -625,12 +644,21 @@ export function HorizonScan({
             focus={focus}
             onEdits={(e) => commit([...edits, ...e])}
             onOpenFrame={setOpenFrame}
+            zones={zones}
+            onZones={onZones}
+            cableWidth={cableWidth}
           />
           <div className={styles.legend}>
             <span><i className={styles.swBad} /> obstructed</span>
             <span><i className={styles.swWarn} /> sky with fewer stars (light dome, haze)</span>
             <span><i className={styles.swAccent} /> your corrections</span>
             <span><i className={styles.swDash} /> {refineScan ? "the line checked (as it was when the check started)" : "current profile"}</span>
+            {zones.length ? (
+              <>
+                <span><i className={styles.swZoneDegraded} /> degraded zone</span>
+                <span><i className={styles.swZoneBlocked} /> blocked zone</span>
+              </>
+            ) : null}
             {meta.orientation ? <span className={styles.muted}>camera angle {meta.orientation.pa.toFixed(1)}°</span> : null}
           </div>
           {lineCheck ? (
@@ -660,6 +688,17 @@ export function HorizonScan({
               ) : null}
             </div>
           ) : null}
+          <div className={styles.zones}>
+            <span className={styles.fieldLabel}>Zones above the horizon (saved with the site): a cable or branches with sky below them</span>
+            {zones.length ? (
+              <ObstructionList zones={zones} onChange={onZones} onShow={(z) => setFocus({ ...zoneCentre(z), key: Date.now() })} />
+            ) : (
+              <span className={styles.muted}>
+                None yet. Lower the line back to where the sky really ends, then draw what hangs above it with the Zone or Cable tool. They are
+                degraded at first (the time behind them still counts, marked); make one blocked if nothing gets through.
+              </span>
+            )}
+          </div>
           <div className={styles.resultRow}>
             <span className={styles.muted}>
               {stats.total ? `${Math.round((100 * stats.measured) / stats.total)} % of the range measured` : ""}

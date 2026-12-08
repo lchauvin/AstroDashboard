@@ -14,7 +14,7 @@
  *
  * A dynamic programme over the samples picks the blocks: a block is one target
  * over part of one of its usable runs (dark, above the floor and the horizon
- * profile), at least `minBlockHours` long (a last block ending at dawn may be
+ * profile, not behind a blocked zone), at least `minBlockHours` long (a last block ending at dawn may be
  * shorter, 30 min at least). Each change of target costs `switchCost`, and each
  * filter used in the night costs `flatCost` (one more flat set): the programme
  * runs once per set of filters (up to 4) and the best total wins, so targets
@@ -24,18 +24,20 @@
  * offered to new ideas (Telescopius list targets first), filters already in the
  * night's flats being free. Inside a block, each sample takes the best filter of
  * the set, then runs shorter than an hour are merged, so the filter changes are
- * few ("OIII until moonrise, then Hα").
+ * few ("OIII until moonrise, then Hα"). Time behind a degraded zone (a cable) is
+ * used like any other and listed on the block (`degraded`).
  *
  * Advice only: nothing is sent to NINA.
  */
 
-import { altAz, horizonAt, type NightGrid, type TargetSample } from "./night";
+import { altAz, horizonAt, usableAt, type HorizonRule, type NightGrid, type TargetSample } from "./night";
+import { blockedAt, obstructionAt, zoneRuns } from "./obstructions";
 import { evaluateNight } from "./evaluate";
 import { moonlightNl, skyRate, type FilterSky } from "./skymodel";
 import { ruleFilter, type NightSky } from "./skyrule";
 import type { FilterLetter } from "./rig";
 import { angularSeparation } from "@/lib/astro/angles";
-import type { ScheduleSettings, Site } from "./types";
+import type { Obstruction, ScheduleSettings } from "./types";
 
 export const SCHEDULE_DEFAULTS: ScheduleSettings = { minBlockHours: 2, flatCost: 1, switchCost: 0.25, ideasForGaps: true };
 
@@ -84,6 +86,8 @@ export type ScheduleBlock = {
   segments: ScheduleSegment[];
   /** Why the block stops: dawn, the target sinks or goes behind the horizon, or the next one is worth more. */
   endReason: string;
+  /** Stretches of the block behind a degraded zone (a cable): still shot, with less light and maybe a streak. */
+  degraded?: { label: string; start: number; end: number }[];
   /** Locked by you (`main`). */
   main: boolean;
   /** Others up for at least 80 % of this block, best first. */
@@ -138,6 +142,8 @@ type Prepared = {
   usable: boolean[];
   alt: number[];
   az: number[];
+  /** The degraded zone the target is behind at each usable sample, else null. */
+  zone: (Obstruction | null)[];
   /** v per letter per sample (0 where not usable). */
   value: Map<FilterLetter, Float64Array>;
   /** Index just past the end of the usable run containing each sample (0 where not usable). */
@@ -149,7 +155,7 @@ type Prepared = {
 function prepare(
   c: ScheduleCandidate,
   grid: NightGrid,
-  site: Pick<Site, "minAlt" | "horizon">,
+  site: HorizonRule,
   skies: Partial<Record<FilterLetter, FilterSky>>,
   sky: NightSky | null,
   main: boolean,
@@ -158,13 +164,15 @@ function prepare(
   const usable: boolean[] = new Array(n).fill(false);
   const alt: number[] = new Array(n);
   const az: number[] = new Array(n);
+  const zone: (Obstruction | null)[] = new Array(n).fill(null);
   const samples: (TargetSample & { i: number })[] = [];
   grid.samples.forEach((s, i) => {
     const p = altAz(s.lst, c.ra, c.dec, grid.site.lat);
     alt[i] = p.alt;
     az[i] = p.az;
-    if (p.alt >= site.minAlt && p.alt >= horizonAt(site, p.az)) {
+    if (usableAt(site, p.alt, p.az)) {
       usable[i] = true;
+      zone[i] = obstructionAt(site.obstructions, p.alt, p.az);
       samples.push({ i, t: s.t, alt: p.alt, az: p.az, moonAlt: s.moonAlt, moonSep: s.moonAlt > 0 ? angularSeparation(c.ra, c.dec, s.moonRa, s.moonDec) : 180 });
     }
   });
@@ -187,7 +195,7 @@ function prepare(
   }
   const runEnd = new Int32Array(n);
   for (let i = n - 1; i >= 0; i--) runEnd[i] = usable[i] ? (i + 1 < n && usable[i + 1] ? runEnd[i + 1] : i + 1) : 0;
-  return { c: { ...c, letters }, usable, alt, az, value, runEnd, usableCount: samples.length, main };
+  return { c: { ...c, letters }, usable, alt, az, zone, value, runEnd, usableCount: samples.length, main };
 }
 
 /** Every filter set to try: `free` plus up to `maxExtra` more from `pool`. */
@@ -370,7 +378,7 @@ const deg = (x: number) => `${Math.round(x)}°`;
 
 export function scheduleNight(input: {
   grid: NightGrid;
-  site: Pick<Site, "minAlt" | "horizon">;
+  site: HorizonRule;
   skies: Partial<Record<FilterLetter, FilterSky>>;
   sky: NightSky | null;
   /** Your targets and active plans. */
@@ -466,6 +474,7 @@ export function scheduleNight(input: {
       else segments.push({ letter: l, start: start(i), end: end(i + 1), hours: 0 });
     });
     for (const x of segments) x.hours = (x.end - x.start) / 3_600_000;
+    const degraded = zoneRuns(bl.p.zone.slice(bl.i, bl.k), (z) => z).map((r) => ({ label: r.zone.label, start: start(bl.i + r.from), end: end(bl.i + r.to) }));
     const next = raw[bi + 1]?.bl;
     return {
       key: bl.p.c.key,
@@ -479,6 +488,7 @@ export function scheduleNight(input: {
       hours: (end(bl.k) - start(bl.i)) / 3_600_000,
       segments,
       endReason: endReason(bl, next, site, n, raw.slice(0, bi).some((r) => r.bl.p.c.key === next?.p.c.key)),
+      ...(degraded.length ? { degraded } : {}),
       main: bl.p.main,
       alternatives: alternatives(bl, all, flats),
     };
@@ -528,7 +538,7 @@ function usedFilters(blocks: RawBlock[], set: FilterLetter[]): FilterLetter[] {
   return set.filter((l) => blocks.some((bl) => bl.p.value.has(l)));
 }
 
-function endReason(bl: RawBlock, next: RawBlock | undefined, site: Pick<Site, "minAlt" | "horizon">, n: number, nextIsBack: boolean): string {
+function endReason(bl: RawBlock, next: RawBlock | undefined, site: HorizonRule, n: number, nextIsBack: boolean): string {
   if (bl.k >= n) return "Dawn";
   const k = bl.k;
   const alt = bl.p.alt[k];
@@ -536,6 +546,8 @@ function endReason(bl: RawBlock, next: RawBlock | undefined, site: Pick<Site, "m
   if (alt < site.minAlt) return `Sinks below ${deg(site.minAlt)}`;
   const floor = horizonAt(site, az);
   if (alt < floor) return `Goes behind the horizon at az ${deg(az)} (${deg(alt)}, under ${deg(floor)})`;
+  const zone = blockedAt(site.obstructions, alt, az);
+  if (zone) return `Goes behind ${zone.label || "a blocked zone"} at az ${deg(az)}, alt ${deg(alt)}`;
   if (next && nextIsBack) return `Still up; back to ${next.p.c.title}`;
   if (next) return `Still up; ${next.p.c.title} is worth more from here`;
   return "Still up; nothing left worth the time";

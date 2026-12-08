@@ -244,6 +244,48 @@ def _scan_limits(raw: Any) -> dict[str, Any] | None:
     return {"floor": round(floor, 1), "noGo": zones[:20]}
 
 
+MAX_ZONES = 50
+MAX_ZONE_POINTS = 200
+ZONE_ID = re.compile(r"[0-9a-z]{1,16}")
+
+
+def _obstructions(raw: Any) -> list[dict[str, Any]]:
+    """Zones above the horizon line, with sky below them (a cable, branches): web `lib/planning/obstructions.ts`.
+
+    An `area` is a polygon of at least 3 az/alt vertices, a `line` a polyline of at least 2, `width` degrees across on
+    the sky. Each azimuth is carried on from the previous vertex (never a jump over 180°), the first in [0, 360), so a
+    zone across north stays one shape. `degraded` (the default) only marks the time behind it; `blocked` removes it."""
+    out: list[dict[str, Any]] = []
+    for z in (raw or [])[:MAX_ZONES]:
+        if not isinstance(z, dict):
+            raise ValueError("An obstruction zone must be an object")
+        shape = "line" if z.get("shape") == "line" else "area"
+        label = str(z.get("label") or "").strip()[:60]
+        pts: list[dict[str, float]] = []
+        for p in (z.get("points") or [])[:MAX_ZONE_POINTS]:
+            try:
+                az, alt = float(p["az"]), float(p["alt"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("Obstruction zone points need an azimuth and an altitude") from None
+            if not (math.isfinite(az) and math.isfinite(alt)):
+                raise ValueError("Obstruction zone points must be numbers")
+            alt = min(90.0, max(-5.0, alt))
+            az = az % 360.0 if not pts else pts[-1]["az"] + ((az - pts[-1]["az"] + 180.0) % 360.0 - 180.0)
+            pts.append({"az": round(az, 2), "alt": round(alt, 2)})
+        if len(pts) < (2 if shape == "line" else 3):
+            raise ValueError(f"The obstruction zone {label or '(unnamed)'} needs at least {2 if shape == 'line' else 3} points")
+        zid = str(z.get("id") or "")
+        rec: dict[str, Any] = {"id": zid if ZONE_ID.fullmatch(zid) else uuid.uuid4().hex[:8], "label": label,
+                               "mode": "blocked" if z.get("mode") == "blocked" else "degraded", "shape": shape, "points": pts}
+        if shape == "line":
+            width = float(z.get("width") or 0.5)
+            if not 0.05 <= width <= 20:
+                raise ValueError("A cable zone's width must be between 0.05° and 20°")
+            rec["width"] = round(width, 3)
+        out.append(rec)
+    return out
+
+
 def normalize_site(body: dict[str, Any]) -> dict[str, Any]:
     """Validated site record (raises ValueError with a readable message)."""
     name = str(body.get("name") or "").strip()
@@ -284,6 +326,7 @@ def normalize_site(body: dict[str, Any]) -> dict[str, Any]:
         "sqm": round(sqm, 2),
         "minAlt": round(min_alt, 1),
         "horizon": horizon,
+        "obstructions": _obstructions(body.get("obstructions")),
         "isDefault": bool(body.get("isDefault")),
         "notes": str(body.get("notes") or "")[:1000],
         "calibrateSince": since,

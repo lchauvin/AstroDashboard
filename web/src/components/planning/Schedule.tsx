@@ -84,6 +84,13 @@ export function ScheduleSection({
                   ))}
                 </div>
                 <div className={styles.why}>Ends: {b.endReason}.</div>
+                {b.degraded?.length ? (
+                  <div className={styles.why}>
+                    <Tip tip="A degraded zone (Settings › Sites): the time is still shot, but through it the frames get less light and may show a streak.">
+                      <span>Behind {b.degraded.map((d) => `${d.label || "a degraded zone"} ${range(d.start, d.end)}`).join(", ")} (degraded).</span>
+                    </Tip>
+                  </div>
+                ) : null}
                 <div className={styles.alts}>
                   {b.alternatives.length ? (
                     <>

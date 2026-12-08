@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from astrodash import skymonitor
 from astrodash.observatory import alpaca
-from astrodash.observatory.sky import DEFAULTS, SkyMonitor, horizon_at
+from astrodash.observatory.sky import DEFAULTS, SkyMonitor, horizon_at, obstruction_at
 
 ON = {**DEFAULTS, "enabled": True}
 
@@ -194,6 +194,29 @@ def test_horizon_at_interpolates_round_the_circle():
     assert horizon_at([], 10) is None
 
 
+def test_obstruction_at_areas_lines_and_north():
+    tree = {"id": "t", "label": "oak", "mode": "blocked", "shape": "area",
+            "points": [{"az": 350, "alt": 30}, {"az": 10, "alt": 30}, {"az": 10, "alt": 50}, {"az": 350, "alt": 50}]}
+    cable = {"id": "c", "label": "cable", "mode": "degraded", "shape": "line", "width": 1.0,
+             "points": [{"az": 100, "alt": 40}, {"az": 140, "alt": 40}]}
+    zones = [cable, tree]
+    assert obstruction_at(zones, 40, 0)["label"] == "oak"       # across north
+    assert obstruction_at(zones, 40, 355)["label"] == "oak"
+    assert obstruction_at(zones, 40, 359.9 + 360) ["label"] == "oak"
+    assert obstruction_at(zones, 25, 0) is None                # sky below the canopy
+    assert obstruction_at(zones, 40, 20) is None
+    assert obstruction_at(zones, 40.45, 120)["label"] == "cable"
+    assert obstruction_at(zones, 40.6, 120) is None            # half a degree on either side of the cable
+    # Beyond the end: 0.4° of azimuth at 40° is 0.31° on the sky, inside the half-width.
+    assert obstruction_at(zones, 40, 140.4)["label"] == "cable"
+    assert obstruction_at(zones, 40, 140.8) is None
+    # A blocked zone wins over a degraded one where they overlap.
+    wide = {**cable, "id": "w", "label": "wide", "width": 30.0, "points": [{"az": 340, "alt": 40}, {"az": 20, "alt": 40}]}
+    assert obstruction_at([wide, tree], 40, 0)["label"] == "oak"
+    assert obstruction_at([wide], 40, 0)["label"] == "wide"
+    assert obstruction_at([], 40, 0) is None and obstruction_at(None, 40, 0) is None
+
+
 def test_the_runtime_reads_the_pointing_against_the_site_horizon(tmp_path):
     from astrodash.observatory import runtime
 
@@ -220,6 +243,22 @@ def test_the_runtime_reads_the_pointing_against_the_site_horizon(tmp_path):
     obs = runtime.Observatory(lambda: {}, _Store(), lambda: tmp_path)  # a store without sites
     obs.equipment = {"mount": {"Connected": True, "Altitude": 5.0, "Azimuth": 10.0}}
     assert obs._obstruction() is None
+
+
+def test_the_runtime_reads_the_pointing_against_the_site_zones(tmp_path):
+    from astrodash.observatory import runtime
+
+    cable = {"id": "c", "label": "the cable", "mode": "degraded", "shape": "line", "width": 1.0,
+             "points": [{"az": 160, "alt": 45}, {"az": 200, "alt": 45}]}
+    sites = [{"name": "Home", "lat": 45.5, "lon": -73.6, "isDefault": True, "horizon": [{"az": 0, "alt": 20}],
+              "obstructions": [cable]}]
+    obs = runtime.Observatory(lambda: {"skyMonitor": {"enabled": True}}, _SiteStore(sites), lambda: tmp_path)
+    obs.equipment = {"mount": {"Connected": True, "Altitude": 45.2, "Azimuth": 180.0, "SiteLatitude": 45.5, "SiteLongitude": -73.6}}
+    assert obs._obstruction() == "The mount points at the cable (degraded) of Home (altitude 45° at azimuth 180°)"
+    obs.equipment["mount"]["Altitude"] = 35.0   # under the cable, above the horizon: open sky
+    assert obs._obstruction() is None
+    obs.equipment["mount"]["Altitude"] = 15.0   # below the horizon: that first
+    assert obs._obstruction().startswith("The mount points below the horizon of Home")
 
 
 def test_alpaca_safety_monitor():
