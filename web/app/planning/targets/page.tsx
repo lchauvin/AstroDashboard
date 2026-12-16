@@ -1,16 +1,18 @@
 import Link from "next/link";
 
 import { EngineNotice } from "@/components/EngineNotice";
-import { EfficiencyBars, GoalMini, MoonGlyph, SeasonStrip, localTime } from "@/components/planning/bits";
+import { MoonGlyph, localTime } from "@/components/planning/bits";
 import { PlanControls } from "@/components/planning/PlanControls";
 import { PlanningNav } from "@/components/planning/plans/PlanningNav";
 import { RefreshLists } from "@/components/planning/RefreshLists";
 import styles from "@/components/planning/planning.module.css";
-import { FilterChip, Marks } from "@/components/ui";
-import { filterColor, hm, stageLabel } from "@/lib/format";
+import { Marks } from "@/components/ui";
+import { hm } from "@/lib/format";
 import { isoDate } from "@/lib/planning/night";
 import type { TargetPlan } from "@/lib/planning/plan";
-import type { NightPriority } from "@/lib/planning/priority";
+import { FilterPriorityList } from "@/components/planning/FilterPriorityList";
+import { Projects } from "@/components/planning/Projects";
+import { dashboardProjects } from "@/server/plans";
 import { FILTER_NAMES } from "@/lib/planning/rig";
 import { bortleFromSqm } from "@/lib/planning/sites";
 import { loadForecast, loadPlanningData, planFor, siteFor } from "@/server/planning";
@@ -71,14 +73,16 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
 
   return (
     <main className="page">
-      <PlanningNav active="targets" query={`?site=${site.id}`} />
+      <PlanningNav active="targets" query={q} />
       <div className={pageStyles.head}>
         <div>
-          <Link href={`/planning?site=${site.id}`} className="eyebrow">← Planning · {site.name}</Link>
+          <Link href={`/planning${q}`} className="eyebrow">
+            ← Planning · {site.name}
+          </Link>
           <h1 className={pageStyles.title}>All targets</h1>
           <p className={pageStyles.summary}>
-            Usable hours in astronomical darkness above {site.name}&apos;s horizon, the moon&apos;s cost per filter, and
-            your goals — ranked for the night of {new Date(`${date}T12:00:00`).toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" })}.
+            Usable hours in astronomical darkness above {site.name}&apos;s horizon, the moon&apos;s cost per filter, and your goals — ranked for the
+            night of {new Date(`${date}T12:00:00`).toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" })}.
           </p>
         </div>
         <PlanControls sites={data.context.sites} siteId={site.id} date={date} showFinished={sp.finished === "1"} />
@@ -88,9 +92,7 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
         <Marks />
         <div className={styles.tonightCell}>
           <div className="eyebrow">Darkness</div>
-          <div className={`${styles.big} num`}>
-            {tonight.dusk ? `${localTime(tonight.dusk)} – ${localTime(tonight.dawn)}` : "None"}
-          </div>
+          <div className={`${styles.big} num`}>{tonight.dusk ? `${localTime(tonight.dusk)} – ${localTime(tonight.dawn)}` : "None"}</div>
           <div className={styles.small}>
             {tonight.dusk ? `${hm(tonight.darkHours)} of astronomical darkness (sun below −18°)` : "The sun never reaches −18° tonight."}
           </div>
@@ -134,10 +136,9 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
         <div className={styles.sectionHead}>
           <h2 className="section-title">Filter priority</h2>
           <p className={styles.sectionNote}>
-            {result.priority.summary} Your sky rules, when Astrospheric covers the night: OIII (or L/RGB) on clear, transparent
-            nights with little moonlight; Hα unless the seeing is poor; SII otherwise. Percentages: what an hour tonight is worth
-            against a moonless one, averaged over your active targets that are up. A target whose goal in a filter is met skips to
-            the next one.
+            {result.priority.summary} Your sky rules, when Astrospheric covers the night: OIII (or L/RGB) on clear, transparent nights with little
+            moonlight; Hα unless the seeing is poor; SII otherwise. Percentages: what an hour tonight is worth against a moonless one, averaged over
+            your active targets that are up. A target whose goal in a filter is met skips to the next one.
           </p>
         </div>
         <FilterPriorityList priority={result.priority} />
@@ -147,11 +148,11 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
         <div className={styles.sectionHead}>
           <h2 className="section-title">Your targets</h2>
           <p className={styles.sectionNote}>
-            Score = usable hours × what an hour tonight is worth in its best filter × how far that filter is from its goal, with
-            moonless hours favouring the filters the moon hurts most. Finished targets are {sp.finished === "1" ? "included" : "hidden"}.
+            Score = usable hours × what an hour tonight is worth in its best filter × how far that filter is from its goal, with moonless hours
+            favouring the filters the moon hurts most. Finished targets are {sp.finished === "1" ? "included" : "hidden"}.
           </p>
         </div>
-        <YourTargets plans={result.yours} q={q} start={date} />
+        <Projects full rows={dashboardProjects(data, result)} date={date} site={site.id} weeks={data.context.settings.notify?.closingWeeks ?? 3} />
       </section>
 
       {data.lists.length || data.listsError ? (
@@ -172,21 +173,30 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
                   ({l.targets.length}){" "}
                 </span>
               ))}
-              — ranked the same way{sort === "score" ? "" : ` (sorted by ${sort === "tonight" ? "tonight's" : "next 90 nights'"} hours)`}, out-of-season ones included. Targets already in your library are left out.
+              — ranked the same way{sort === "score" ? "" : ` (sorted by ${sort === "tonight" ? "tonight's" : "next 90 nights'"} hours)`},
+              out-of-season ones included. Targets already in your library are left out.
               {data.listsError ? ` Telescopius: ${data.listsError}` : ""}
             </p>
           </div>
-          <Ideas plans={ideas.filter((p) => p.listed)} q={q} sort={sort} sortHref={sortHref} empty="Every listed target is already in your library." />
+          <Ideas
+            plans={ideas.filter((p) => p.listed)}
+            q={q}
+            sort={sort}
+            sortHref={sortHref}
+            empty="Every listed target is already in your library."
+          />
         </section>
       ) : null}
 
-      <section className={styles.section}>
+      <section id="ideas" className={styles.section}>
         <div className={styles.sectionHead}>
           <h2 className="section-title">New ideas</h2>
           <p className={styles.sectionNote}>
-            Bright nebulae and galaxies from OpenNGC and Sharpless that suit a {rig.fov.width.toFixed(1)}° field, not already
-            in your library, {sort === "score" ? "ranked by tonight’s usable hours and framing" : `sorted by ${sort === "tonight" ? "tonight’s" : "the next 90 nights’"} usable hours`}.
-            Click Tonight or Next 90 d to sort by hours; click again to go back to the ranking.
+            Bright nebulae and galaxies from OpenNGC and Sharpless that suit a {rig.fov.width.toFixed(1)}° field, not already in your library,{" "}
+            {sort === "score"
+              ? "ranked by tonight’s usable hours and framing"
+              : `sorted by ${sort === "tonight" ? "tonight’s" : "the next 90 nights’"} usable hours`}
+            . Click Tonight or Next 90 d to sort by hours; click again to go back to the ranking.
           </p>
         </div>
         <Ideas plans={ideas.filter((p) => !p.listed).slice(0, 25)} q={q} sort={sort} sortHref={sortHref} />
@@ -203,89 +213,17 @@ export default async function PlanningTargetsPage({ searchParams }: { searchPara
   );
 }
 
-function FilterPriorityList({ priority }: { priority: NightPriority }) {
-  if (!priority.filters.length) return <p className="muted">No filters in the rig.</p>;
-  return (
-    <ol className={styles.priorityList}>
-      {priority.filters.map((f, i) => (
-        <li key={f.letter} className={styles.priorityItem}>
-          <span className={styles.rank}>{i + 1}</span>
-          <span className={styles.priorityName}>
-            <FilterChip filter={f.letter} />
-            {FILTER_NAMES[f.letter]}
-          </span>
-          <span className={styles.bar} style={{ width: 64, display: "block" }} aria-hidden>
-            {f.efficiency != null ? <span style={{ width: `${Math.round(f.efficiency * 100)}%`, background: filterColor(f.letter) }} /> : null}
-          </span>
-          <span className="num" style={{ color: "var(--text-secondary)" }}>
-            {f.efficiency != null ? `${Math.round(f.efficiency * 100)} %` : "—"}
-          </span>
-          <span className={styles.priorityReason}>
-            {f.reason}
-            {f.byRule ? <span className={styles.priorityRule}>RULE</span> : null}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function YourTargets({ plans, q, start }: { plans: TargetPlan[]; q: string; start: string }) {
-  if (!plans.length) return <p className="muted">No targets with a known position.</p>;
-  return (
-    <div className={tableStyles.scroller}>
-      <table className="table">
-        <thead>
-          <tr>
-            <th aria-label="Rank" />
-            <th>Target</th>
-            <th>Tonight</th>
-            <th>Filters tonight</th>
-            <th>Goals</th>
-            <th>Next 30 / 90 d</th>
-            <th>Season</th>
-          </tr>
-        </thead>
-        <tbody>
-          {plans.map((p, i) => (
-            <tr key={p.key}>
-              <td className={styles.rank}>{p.score > 0 ? i + 1 : ""}</td>
-              <td className={styles.targetCell}>
-                <Link href={detailHref(p, q)} className={styles.targetLink}>
-                  {p.title}
-                </Link>
-                <div className={styles.sub}>
-                  {p.key.startsWith("plan:") ? `${p.subtitle === "Planned" ? "" : `${p.subtitle} · `}Planned, not in the Library yet` : `${p.subtitle} · ${stageLabel(p.target?.stage ?? "")}`}
-                </div>
-              </td>
-              <td className="num" style={{ whiteSpace: "nowrap" }}>
-                {hm(p.tonightHours)}
-                <div className={styles.sub}>max {Math.round(p.maxAlt)}°</div>
-              </td>
-              <td>
-                <EfficiencyBars nights={p.tonight} relevant={p.relevant} />
-              </td>
-              <td>
-                <GoalMini goals={p.goals} />
-              </td>
-              <td className="num" style={{ whiteSpace: "nowrap" }}>
-                {p.hours30.toFixed(0)} / {p.hours90.toFixed(0)} h
-              </td>
-              <td>{p.season ? <SeasonStrip hours={p.season} start={start} /> : null}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 /** A column header that sorts the potential targets by it; clicking the active one returns to the ranking. */
 function SortHead({ by, sort, sortHref, children }: { by: IdeaSort; sort: IdeaSort; sortHref: (s: IdeaSort) => string; children: React.ReactNode }) {
   const active = sort === by;
   return (
     <th aria-sort={active ? "descending" : undefined}>
-      <Link href={sortHref(active ? "score" : by)} scroll={false} className={`${styles.sortHead} ${active ? styles.sortActive : ""}`} title={active ? "Back to the ranking" : "Sort by these hours, most first"}>
+      <Link
+        href={sortHref(active ? "score" : by)}
+        scroll={false}
+        className={`${styles.sortHead} ${active ? styles.sortActive : ""}`}
+        title={active ? "Back to the ranking" : "Sort by these hours, most first"}
+      >
         {children}
         <span aria-hidden>{active ? " ▼" : " ↕"}</span>
       </Link>
@@ -337,13 +275,18 @@ function Ideas({
               <td>
                 {p.classLabel}
                 <div className={styles.sub}>
-                  {p.info?.majAxArcmin ? `${Math.round(p.info.majAxArcmin)}′${p.info.minAxArcmin ? ` × ${Math.round(p.info.minAxArcmin)}′` : ""}` : "size unknown"}
+                  {p.info?.majAxArcmin
+                    ? `${Math.round(p.info.majAxArcmin)}′${p.info.minAxArcmin ? ` × ${Math.round(p.info.minAxArcmin)}′` : ""}`
+                    : "size unknown"}
                 </div>
               </td>
               <td className="num">{hm(p.tonightHours)}</td>
               <td className="num">{p.hours90.toFixed(0)} h</td>
               <td>
-                <Link href={`/planning/plans/new?q=${encodeURIComponent(p.info?.name ?? p.title)}`} title="Prepare this target: start date, hours, framing, notes">
+                <Link
+                  href={`/planning/plans/new?q=${encodeURIComponent(p.info?.name ?? p.title)}`}
+                  title="Prepare this target: start date, hours, framing, notes"
+                >
                   Plan it
                 </Link>
               </td>

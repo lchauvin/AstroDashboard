@@ -96,7 +96,7 @@ export function nightPriority(input: {
   } else if (!evals.length) {
     summary = `None of your active targets is up tonight; ordered by how much a bright moon costs each filter (${moonPart}).`;
   } else {
-    summary = `No Astrospheric forecast for this night, so your sky rules can't apply; ordered by what the moon costs each filter (${moonPart}).`;
+    summary = `No detailed seeing and transparency forecast. Filters are ranked by the effect of moonlight (${moonPart}).`;
   }
   return { sky: rule?.cls ?? null, summary, filters: out };
 }

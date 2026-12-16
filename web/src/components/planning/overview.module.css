@@ -49,9 +49,9 @@
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 16px;
-  margin-bottom: 36px;
+  margin-bottom: 16px;
 }
 
 @media (max-width: 760px) {
@@ -62,7 +62,7 @@
 
 .card {
   border: 1px solid var(--panel-border);
-  padding: 20px 22px;
+  padding: 14px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -118,21 +118,21 @@
 
 .week {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 8px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .week {
-    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 .tile {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 5px;
+  padding: 10px;
   border: 1px solid var(--panel-border);
   border-top: 3px solid var(--level);
   color: inherit;
@@ -143,6 +143,16 @@
   border-radius: var(--radius-panel);
   background: var(--panel-fill);
   box-shadow: var(--panel-shadow);
+}
+
+.tile[aria-current="date"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--panel-fill));
+}
+@media (max-width: 610px) {
+  .week { display: flex; overflow-x: auto; padding: 4px; }
+  .week > * { flex: 0 0 132px; }
 }
 
 .tile:hover,

@@ -509,7 +509,9 @@ export function scheduleNight(input: {
     coveredHours: blocks.reduce((a, b) => a + b.hours, 0),
     darkHours: grid.darkHours,
     gaps,
-    note,
+    note: note ?? (mainKey && !blocks.some(b => b.main)
+      ? `The main target did not fit the schedule. Check its visibility and the ${hours(o.minBlockHours)} minimum block.`
+      : null),
     computeMs: Date.now() - t0,
   };
 }

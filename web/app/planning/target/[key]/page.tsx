@@ -182,7 +182,7 @@ export default async function TargetPlanPage({ params, searchParams }: { params:
       </section>
 
       {p.target ? (
-        <section className={styles.section}>
+        <section id="goals" className={styles.section}>
           <div className={styles.sectionHead}>
             <h2 className="section-title">Goals</h2>
             <p className={styles.sectionNote}>

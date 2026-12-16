@@ -1,4 +1,7 @@
 import "server-only";
+import { projectRow } from "@/lib/planning/dashboard";
+import type { PlanResult } from "@/lib/planning/plan";
+import { SCHEDULE_DEFAULTS } from "@/lib/planning/schedule";
 
 import { engineGet, engineSend } from "@/lib/engine";
 import { hm } from "@/lib/format";
@@ -205,4 +208,26 @@ export async function checkPlans(data: PlanningData, mode: "check" | "test" | "p
   }
   if (sent.length) await engineSend("/api/plans/alerts/ntfy", { ids: sent }, "PUT");
   return { raised, sent: sent.length, pending: 0, alerts, reason: sent.length ? `Sent ${sent.length}` : "Nothing new" };
+}
+
+export function dashboardViews(data: PlanningData, date: string) {
+  return data.plans
+    .filter(p => ["active", "shooting", "scheduled"].includes(p.derivedStatus))
+    .map(p => viewPlan(data, p, date))
+    .filter((v): v is PlanView => v != null);
+}
+
+/** When a plan sets its own altitude and session limits, use its window for urgency too. */
+export function dashboardProjects(data: PlanningData, result: PlanResult, views = dashboardViews(data, result.date)) {
+  const minimum = data.context.settings.schedule?.minBlockHours ?? SCHEDULE_DEFAULTS.minBlockHours;
+  return result.yours.map(p => {
+    const row = projectRow(p, minimum);
+    const view = views.find(v => v.site.id === result.site.id && v.plan.derivedStatus !== "scheduled"
+      && (v.plan.linkedRevision ?? "plan:" + v.plan.id) === p.key);
+    if (view) {
+      row.season = view.nights.map(n => n.hours);
+      row.closes = view.summary.closesOn ? Math.round((Date.parse(view.summary.closesOn) - Date.parse(result.date)) / 86400000) : null;
+    }
+    return row;
+  });
 }

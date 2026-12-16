@@ -1,29 +1,34 @@
 import Link from "next/link";
 
 import { EngineNotice } from "@/components/EngineNotice";
-import { BestPick, DewWarning, NightDetails, NightTile, QualityBadge, dayLabel, nightHref } from "@/components/planning/Nights";
+import { DewWarning, NightTile, QualityBadge, dayLabel, nightHref } from "@/components/planning/Nights";
 import { PlanControls } from "@/components/planning/PlanControls";
-import { ScheduleLine } from "@/components/planning/Schedule";
 import { PlanningNav } from "@/components/planning/plans/PlanningNav";
 import plansStyles from "@/components/planning/plans/plans.module.css";
 import { StatusBadge } from "@/components/planning/plans/StatusBadge";
-import { hm } from "@/lib/format";
-import { planTitle } from "@/lib/planning/planDoc";
-import { viewPlan, type PlanView } from "@/server/plans";
-import { SkyEvents } from "@/components/planning/SkyEvents";
+import { filterColor, hm } from "@/lib/format";
+import { planTitle, targetHref } from "@/lib/planning/planDoc";
+import { dashboardViews, dashboardProjects, type PlanView } from "@/server/plans";
 import styles from "@/components/planning/overview.module.css";
-import { Tip } from "@/components/ui";
-import { isoDate } from "@/lib/planning/night";
-import { isGood, nextGoodNight } from "@/lib/planning/quality";
-import { relevantEvents } from "@/lib/telescopius";
+import { isoDate, nightGrid } from "@/lib/planning/night";
+import { nightQuality, nextGoodNight } from "@/lib/planning/quality";
 import { loadPlanningData, ratedNights } from "@/server/planning";
-import { loadSkyEvents } from "@/server/telescopius";
 import pageStyles from "../library/library.module.css";
+
+import { nightForecast } from "@/lib/planning/forecast";
+import { FILTER_NAMES } from "@/lib/planning/rig";
+import { ideaRow, type projectRow } from "@/lib/planning/dashboard";
+import { FilterChip } from "@/components/ui";
+import { Projects, Discovery } from "@/components/planning/Projects";
+import { FilterPriorityList } from "@/components/planning/FilterPriorityList";
+import { localTime } from "@/components/planning/bits";
+import { RefreshLists } from "@/components/planning/RefreshLists";
+import d from "@/components/planning/dashboard.module.css";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Planning" };
 
-type Search = { site?: string };
+type Search = { site?: string; date?: string };
 
 /** How far ahead "next good night" looks (the forecast reaches ~10 days; beyond that, the moon decides). */
 const LOOKAHEAD_DAYS = 30;
@@ -40,7 +45,8 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
     );
   }
   const today = isoDate(new Date());
-  const rated = await ratedNights(res.data, sp.site, today, LOOKAHEAD_DAYS);
+  const date = sp.date && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) && isoDate(new Date(sp.date + "T12:00:00")) === sp.date ? sp.date : today;
+  const rated = await ratedNights(res.data, sp.site, date, LOOKAHEAD_DAYS);
   if (!rated) {
     return (
       <main className="page">
@@ -53,107 +59,201 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
   }
   const { result, payload, nights } = rated;
   const site = result.site;
-  const skyEvents = await loadSkyEvents(site.id);
-  const events = relevantEvents(skyEvents?.events ?? []);
-  const tonight = nights[0];
+  const { tonight, schedule, rig } = result;
+  const q = "?" + new URLSearchParams({ site: site.id, date });
+  const quality = nights[0].quality;
   const next = nextGoodNight(nights);
-  const week = nights.slice(1, 8);
-  const tonightWorthIt = tonight.quality.level !== "poor";
-  const planViews = res.data.plans
-    .filter((p) => p.derivedStatus !== "done" && p.derivedStatus !== "archived" && p.derivedStatus !== "draft")
-    .map((p) => viewPlan(res.data, p, today))
-    .filter((v): v is PlanView => v != null);
+  const moonlit = nights.slice(1).find((n) => n.quality.level === "moonlit");
+  const week = Array.from({ length: 8 }, (_, i) => {
+    const day = isoDate(new Date(today + "T12:00:00"), i);
+    const ratedDay = nights.find((n) => n.night.date === day);
+    if (ratedDay) return ratedDay;
+    // The strip stays anchored to today even when reviewing a later session.
+    const night = { ...nightGrid(site, day), best: null };
+    const forecast = nightForecast(payload?.forecast ?? null, night.dusk, night.dawn);
+    return { night, forecast, quality: nightQuality(night, forecast) };
+  });
+  const nextInWeek = nextGoodNight(week);
+  const weeks = res.data.context.settings.notify?.closingWeeks ?? 3;
+  const planViews = dashboardViews(res.data, date);
+  const projects = dashboardProjects(res.data, result, planViews);
+  const block = schedule.blocks[0];
+  const first = block?.segments[0];
+  const project = projects.find((p) => p.key === block?.key);
+  const remaining = project?.goals.find((g) => g.letter === first?.letter)?.remaining;
+  const poor = quality.level === "poor";
 
   return (
     <main className="page">
-      <PlanningNav active="overview" query={`?site=${site.id}`} />
-      <div className={pageStyles.head}>
-        <div>
-          <div className="eyebrow">Planning · {site.name}</div>
-          <h1 className={pageStyles.title}>Planning</h1>
-        </div>
-        <PlanControls sites={res.data.context.sites} siteId={site.id} date={today} showDate={false} />
+      <PlanningNav active="overview" query={q} />
+      <div className={d.head}>
+        <h1>Planning</h1>
+        <PlanControls sites={res.data.context.sites} siteId={site.id} date={date} />
       </div>
-
-      <section className={styles.hero}>
-        <div className={`${styles.card} ${styles.cardMain}`}>
-          <div className={styles.cardDate}>Tonight · {dayLabel(today, { weekday: "long", month: "long", day: "numeric" })}</div>
-          <Tip tip={<NightDetails q={tonight.quality} />}>
-            <QualityBadge q={tonight.quality} large />
-          </Tip>
-          <div className={styles.summary}>
-            {tonight.quality.summary}
-            {tonight.quality.agreement != null ? ` · models agree ${Math.round(tonight.quality.agreement * 100)} %` : ""}
-          </div>
-          <DewWarning q={tonight.quality} long />
-          {tonightWorthIt && tonight.night.schedule?.blocks.length ? <ScheduleLine s={tonight.night.schedule} siteId={site.id} date={today} /> : null}
-          <div className={styles.cardFoot}>
-            {!tonightWorthIt ? (
-              <span className={styles.muted}>Not worth setting up.</span>
-            ) : tonight.night.schedule?.blocks.length ? (
-              <span />
-            ) : (
-              <BestPick n={tonight} siteId={site.id} />
-            )}
-            <Link href={nightHref(today, site.id)}>Night details →</Link>
-          </div>
+      <section aria-label="Upcoming nights">
+        <div className={styles.week}>
+          {week.map((n, i) => (
+            <NightTile
+              key={n.night.date}
+              n={n}
+              siteId={site.id}
+              tonight={i === 0}
+              selected={date === n.night.date}
+              next={nextInWeek?.basis === "forecast" && nextInWeek.night.date === n.night.date}
+            />
+          ))}
         </div>
-
-        <div className={styles.card}>
-          <div className={styles.cardDate}>Next good night</div>
-          {next ? (
+        {payload?.error && <p className={d.warn}>{payload.error}</p>}
+      </section>
+      <div className={d.heading}>
+        <h2 className="section-title">
+          {date === today ? "Tonight · " : ""}
+          {dayLabel(date)}
+        </h2>
+        <QualityBadge q={quality} />
+        <Link href={nightHref(date, site.id)}>Night details →</Link>
+      </div>
+      <div className={d.facts}>
+        <span>{quality.summary}</span>
+        {tonight.dusk && tonight.dawn ? (
+          <span>
+            Dark {localTime(tonight.dusk)}–{localTime(tonight.dawn)}
+          </span>
+        ) : (
+          "No astronomical darkness"
+        )}
+        <span>
+          Moon {Math.round(tonight.moonIllum * 100)}% · {hm(tonight.moonFreeHours)} moon-free
+        </span>
+        {quality.agreement != null && <span>Models agree {Math.round(quality.agreement * 100)}%</span>}
+        <DewWarning q={quality} long />
+      </div>
+      <div className={styles.hero}>
+        <section className={styles.card + " " + styles.cardMain}>
+          <h3 className={styles.cardDate}>{quality.weatherKnown ? "Recommended session" : "Provisional session · weather unknown"}</h3>
+          {poor ? (
             <>
-              <div className={styles.cardTitle}>{dayLabel(next.night.date, { weekday: "long", month: "short", day: "numeric" })}</div>
-              <Tip tip={<NightDetails q={next.quality} />}>
-                <QualityBadge q={next.quality} />
-              </Tip>
-              <div className={styles.summary}>
-                {next.basis === "forecast" ? next.quality.summary : `${next.quality.summary} — the best bet until the forecast reaches it.`}
-                {next.quality.agreement != null ? ` · models agree ${Math.round(next.quality.agreement * 100)} %` : ""}
+              <strong className={styles.cardTitle}>Skip setup this night</strong>
+              <span className={styles.summary}>
+                {quality.summary}.{" "}
+                {moonlit && (!next || moonlit.night.date < next.night.date) && (
+                  <Link href={"/planning?site=" + site.id + "&date=" + moonlit.night.date}>
+                    Clear but moonlit on {dayLabel(moonlit.night.date)} · {hm(moonlit.quality.hours)}
+                  </Link>
+                )}
+              </span>
+            </>
+          ) : first ? (
+            <>
+              <Link href={targetHref(block.key, q)} className={styles.cardTitle}>
+                {block.title}
+                {block.subtitle && block.subtitle !== block.title ? " · " + block.subtitle : ""}
+              </Link>
+              <div className={d.actions}>
+                <FilterChip filter={first.letter} /> {FILTER_NAMES[first.letter]} · {localTime(first.start)}–{localTime(first.end)}
               </div>
-              <DewWarning q={next.quality} long />
-              {next.night.schedule?.blocks.length ? <ScheduleLine s={next.night.schedule} siteId={site.id} date={next.night.date} /> : null}
-              <div className={styles.cardFoot}>
-                {next.night.schedule?.blocks.length ? <span /> : <BestPick n={next} siteId={site.id} />}
-                <Link href={nightHref(next.night.date, site.id)}>Details →</Link>
+              <div className={styles.summary}>
+                {project?.best?.letter === first.letter ? project.advice : "Start with this window to fit the scheduled targets into the night."}
+                {remaining != null && " " + hm(remaining) + " left in " + FILTER_NAMES[first.letter] + "."}
+                {project?.closes != null && project.closes <= weeks * 7 && (
+                  <strong className={d.warn}>
+                    {" "}
+                    {project.closes ? "Season closes in " + project.closes + " days." : "This window ends on the selected night."}
+                  </strong>
+                )}
               </div>
             </>
           ) : (
-            <div className={styles.summary}>
-              {isGood(tonight.quality) ? "Tonight is the one." : `Nothing in the next ${LOOKAHEAD_DAYS} nights.`}
-            </div>
+            <span>No session fits the current visibility, goals and schedule settings.</span>
           )}
-        </div>
-      </section>
+          <div className={styles.cardFoot}>
+            <Link href={nightHref(date, site.id)}>Review & adjust session →</Link>
+            {next && (
+              <Link href={"/planning?site=" + site.id + "&date=" + next.night.date}>
+                {next.basis === "forecast" ? "Next good night" : "Next dark window · weather unknown"} · {dayLabel(next.night.date)}
+              </Link>
+            )}
+          </div>
+        </section>
+        <section className={styles.card}>
+          <h3 className={styles.cardDate}>Filter priority · relative to a moonless hour</h3>
+          <FilterPriorityList priority={result.priority} compact />
+          <div className={styles.summary}>{result.priority.summary}</div>
+        </section>
+      </div>
+      {!poor && first && tonight.dusk && tonight.dawn && (
+        <section className={styles.card}>
+          <h3 className={styles.cardDate}>
+            Suggested sequence · {hm(schedule.coveredHours)} of {hm(schedule.darkHours)} dark · before cloud cover
+          </h3>
+          <div className={d.track} aria-hidden>
+            {schedule.blocks.flatMap((b) =>
+              b.segments.map((x) => (
+                <span
+                  key={x.start}
+                  style={{
+                    left: ((x.start - tonight.dusk!) * 100) / (tonight.dawn! - tonight.dusk!) + "%",
+                    width: ((x.end - x.start) * 100) / (tonight.dawn! - tonight.dusk!) + "%",
+                    background: filterColor(x.letter),
+                  }}
+                />
+              )),
+            )}
+          </div>
+          <div className={d.actions}>
+            {schedule.blocks.flatMap((b) =>
+              b.segments.map((x) => (
+                <Link key={x.start} href={targetHref(b.key, q)} className={d.best}>
+                  <FilterChip filter={x.letter} />
+                  {localTime(x.start)}–{localTime(x.end)} · {b.title}
+                </Link>
+              )),
+            )}
+          </div>
+        </section>
+      )}
 
       <section>
-        <h2 className="section-title">Next 7 nights</h2>
-        <div className={styles.week} style={{ marginTop: 12 }}>
-          {week.map((n) => (
-            <NightTile key={n.night.date} n={n} siteId={site.id} />
-          ))}
+        <div className={d.heading}>
+          <h2 className="section-title">My projects</h2>
+          <Link href={"/planning/targets" + q}>Compare all targets →</Link>
         </div>
+        <Projects key={q} rows={projects} date={date} site={site.id} weeks={weeks} />
       </section>
 
-      <PlansSection views={planViews} today={today} closingWeeks={res.data.context.settings.notify?.closingWeeks ?? 3} />
+      <PlansSection views={planViews} today={date} closingWeeks={weeks} projects={projects} site={site.id} />
 
-      {skyEvents?.keySet && (events.length || skyEvents.error) ? (
-        <section style={{ marginTop: 36 }}>
-          <h2 className="section-title">Sky events · next 30 days</h2>
-          {events.length ? <SkyEvents events={events} siteId={site.id} /> : null}
-          {skyEvents.error ? <p className={styles.muted}>Telescopius: {skyEvents.error}</p> : null}
-        </section>
-      ) : null}
-
-      <p className={styles.foot}>
-        <Link href={`/planning/targets?site=${site.id}`}>All targets and new ideas →</Link>
-        {payload?.error ? (
-          <>
-            <br />
-            {payload.error}
-          </>
-        ) : null}
-      </p>
+      <section>
+        <div className={d.heading}>
+          <h2 className="section-title">Discover your next project</h2>
+          <Link href={"/planning/targets" + q + "#ideas"}>Explore all ideas →</Link>
+        </div>
+        <Discovery key={q} rows={result.ideas.map(ideaRow)} date={date} site={site.id} />
+        {res.data.lists.length > 0 && <RefreshLists fetchedAt={res.data.listsFetchedAt} />}
+        {res.data.listsError && (
+          <p className={d.warn}>
+            {res.data.listsError.includes("PLAN_LIMIT_REACHED")
+              ? "Your Telescopius plan doesn’t include API access. " + (res.data.lists.length ? "Showing saved lists." : "")
+              : res.data.listsError}
+          </p>
+        )}
+      </section>
+      <details className={styles.foot}>
+        <summary>Rig, calibration & ranking</summary>
+        <p>
+          {rig.telescope.name} · {rig.camera.name} · {rig.fov.width.toFixed(1)}° × {rig.fov.height.toFixed(1)}° · SQM {site.sqm} ·{" "}
+          {result.calibration?.frames ?? 0} calibration frames
+        </p>
+        <p>
+          Project priority weighs dark time, moonlight, goal deficit and project stage. Filter priority averages your visible projects. Individual
+          projects skip completed filters. Season estimates use the minimum session block at this site. Linked projects here use their plan’s
+          visibility limits.
+        </p>
+        <p>
+          Recommended ideas combine 60% relative night score including framing and 40% relative visibility over 90 nights. Framing favours objects
+          spanning 60% of the field width. Upcoming ideas can be out of season on the selected date.
+        </p>
+      </details>
     </main>
   );
 }
@@ -162,38 +262,81 @@ const daysTo = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00`)
 const shortDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
 
 /** Plans worth a look today: windows closing with hours missing, active ones, and the ones starting in the next 30 days. */
-function PlansSection({ views, today, closingWeeks }: { views: PlanView[]; today: string; closingWeeks: number }) {
-  const closing = views.filter((v) => v.summary.closesOn && !v.goalsMet && daysTo(today, v.summary.closesOn) <= closingWeeks * 7 && (v.plan.derivedStatus === "active" || v.plan.derivedStatus === "shooting"));
+function PlansSection({
+  views,
+  today,
+  closingWeeks,
+  projects,
+  site,
+}: {
+  views: PlanView[];
+  today: string;
+  closingWeeks: number;
+  projects: ReturnType<typeof projectRow>[];
+  site: string;
+}) {
+  const closing = views.filter(
+    (v) =>
+      v.summary.closesOn &&
+      !v.goalsMet &&
+      daysTo(today, v.summary.closesOn) <= closingWeeks * 7 &&
+      (v.plan.derivedStatus === "active" || v.plan.derivedStatus === "shooting"),
+  );
   const active = views.filter((v) => (v.plan.derivedStatus === "active" || v.plan.derivedStatus === "shooting") && !closing.includes(v));
   const soon = views.filter((v) => v.plan.derivedStatus === "scheduled" && v.plan.startDate && daysTo(today, v.plan.startDate) <= 30);
-  const items = [...closing.map((v) => ({ v, kind: "closing" as const })), ...active.map((v) => ({ v, kind: "active" as const })), ...soon.map((v) => ({ v, kind: "soon" as const }))].slice(0, 6);
+  const items = [
+    ...closing.map((v) => ({ v, kind: "closing" as const })),
+    ...active.map((v) => ({ v, kind: "active" as const })),
+    ...soon.map((v) => ({ v, kind: "soon" as const })),
+  ].slice(0, 6);
   return (
     <section style={{ marginTop: 36 }}>
-      <h2 className="section-title">Plans</h2>
+      <h2 className="section-title">My plans</h2>
       {items.length ? (
         <div className={plansStyles.planCards} style={{ marginTop: 12 }}>
-          {items.map(({ v, kind }) => (
-            <Link key={v.plan.id} href={`/planning/plans/${v.plan.id}`} className={`framed ${plansStyles.planCard}`} style={{ color: "inherit", textDecoration: "none" }}>
-              <span className="eyebrow">
-                {kind === "closing" ? "Window closing" : kind === "soon" ? `Starts ${shortDay(v.plan.startDate!)}` : "In progress"}
-              </span>
-              <span style={{ fontWeight: 500 }}>{planTitle(v.plan)}</span>
-              <span className={plansStyles.sub}>
-                {kind === "closing"
-                  ? `Sinks below ${Math.round(v.limit)}° after ${shortDay(v.summary.closesOn!)} · ${hm(v.missingHours)} still to shoot`
-                  : v.summary.closesOn
-                    ? `Up until ${shortDay(v.summary.closesOn)} · ${v.plan.linkedRevision ? `${hm(v.missingHours)} to go` : `${hm(v.plannedHours)} planned`}`
-                    : v.summary.inWindow
-                      ? `Up now, all year at this limit · ${hm(v.plannedHours)} planned`
-                      : v.summary.window
-                      ? `Up from ${shortDay(v.summary.window.start)} to ${shortDay(v.summary.window.end)}`
-                      : `Never above ${Math.round(v.limit)}°`}
-              </span>
-              <span>
-                <StatusBadge status={v.plan.derivedStatus} goalsMet={v.goalsMet} />
-              </span>
-            </Link>
-          ))}
+          {items.map(({ v, kind }) => {
+            const project = projects.find((p) => p.key === (v.plan.linkedRevision ?? "plan:" + v.plan.id));
+            const best = site === v.site.id && !v.goalsMet && project?.best;
+            return (
+              <Link
+                key={v.plan.id}
+                href={`/planning/plans/${v.plan.id}`}
+                className={`framed ${plansStyles.planCard}`}
+                style={{ color: "inherit", textDecoration: "none" }}
+              >
+                <span className="eyebrow">
+                  {kind === "closing" ? "Window closing" : kind === "soon" ? `Starts ${shortDay(v.plan.startDate!)}` : "In progress"}
+                </span>
+                <span style={{ fontWeight: 500 }}>{planTitle(v.plan)}</span>
+                <span className={plansStyles.sub}>
+                  {kind === "closing"
+                    ? `Sinks below ${Math.round(v.limit)}° after ${shortDay(v.summary.closesOn!)} · ${hm(v.missingHours)} still to shoot`
+                    : v.summary.closesOn
+                      ? `Up until ${shortDay(v.summary.closesOn)} · ${hm(v.missingHours)} to go`
+                      : v.summary.inWindow
+                        ? `Up now, all year at this limit · ${hm(v.missingHours)} to go`
+                        : v.summary.window
+                          ? `Up from ${shortDay(v.summary.window.start)} to ${shortDay(v.summary.window.end)}`
+                          : `Never above ${Math.round(v.limit)}°`}
+                </span>
+                {v.plannedHours > 0 && v.progress.length > 0 && (
+                  <progress
+                    className={d.progress}
+                    aria-label="Plan integration"
+                    max={v.plannedHours}
+                    value={Math.max(0, v.plannedHours - v.missingHours)}
+                  />
+                )}
+                <span className={plansStyles.sub}>
+                  {v.site.name}
+                  {best && " · " + FILTER_NAMES[best.letter]}
+                </span>
+                <span>
+                  <StatusBadge status={v.plan.derivedStatus} goalsMet={v.goalsMet} />
+                </span>
+              </Link>
+            );
+          })}
         </div>
       ) : (
         <p className={styles.muted}>Nothing active or starting in the next 30 days.</p>

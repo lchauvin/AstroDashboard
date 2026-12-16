@@ -1,3 +1,4 @@
+import { hm } from "@/lib/format";
 import Link from "next/link";
 import { Droplets } from "lucide-react";
 
@@ -49,8 +50,20 @@ export function DewWarning({ q, long = false }: { q: NightQuality; long?: boolea
   );
 }
 
-/** A compact tile for the 7-night strip: day, verdict, hours. Everything else is in the tooltip. */
-export function NightTile({ n, siteId }: { n: RatedNight; siteId: string }) {
+/** A compact tile for the forecast strip: day, verdict, hours. Everything else is in the tooltip. */
+export function NightTile({
+  n,
+  siteId,
+  selected,
+  tonight,
+  next,
+}: {
+  n: RatedNight;
+  siteId: string;
+  selected?: boolean;
+  tonight?: boolean;
+  next?: boolean;
+}) {
   const { night, quality } = n;
   const best = night.best;
   const sched = quality.level !== "poor" ? scheduleTileText(night.schedule) : null;
@@ -77,14 +90,23 @@ export function NightTile({ n, siteId }: { n: RatedNight; siteId: string }) {
         </>
       }
     >
-      <Link href={nightHref(night.date, siteId)} className={styles.tile} data-level={quality.level}>
+      <Link
+        href={`/planning?site=${siteId}&date=${night.date}`}
+        scroll={false}
+        aria-current={selected ? "date" : undefined}
+        className={styles.tile}
+        data-level={quality.level}
+      >
         <span className={styles.tileDay}>
-          {dayLabel(night.date)}
+          {tonight ? "Tonight" : dayLabel(night.date)}
           <MoonGlyph phase={night.moonPhase} size={14} />
         </span>
         <QualityBadge q={quality} />
-        <span className={styles.tileMeta}>{quality.summary}</span>
-        {sched ? <span className={styles.tileMeta}>{sched}</span> : null}
+        <span className={styles.tileMeta}>
+          {hm(quality.hours)} {quality.weatherKnown ? "clear" : "dark"}
+        </span>
+        <span className={styles.tileMeta}>Moon {Math.round(night.moonIllum * 100)}%</span>
+        {next && <strong className={styles.tileMeta}>Next good night</strong>}
         {quality.dewFrom != null && quality.level !== "poor" ? (
           <span className={styles.dew}>
             <Droplets size={12} aria-hidden />

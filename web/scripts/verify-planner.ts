@@ -15,7 +15,9 @@ import { moonSkyBrightnessNl, skyElectronRate } from "../src/lib/snr/index.js";
 import { altAz, horizonAt, nightGrid, usableHours } from "../src/lib/planning/night.js";
 import { buildRig } from "../src/lib/planning/rig.js";
 import { filterSky, moonlightNl, skyRate } from "../src/lib/planning/skymodel.js";
-import { goalStatus } from "../src/lib/planning/plan.js";
+import { goalProgress } from "../src/lib/planning/dashboard.js";
+import { seasonEnd } from "../src/lib/planning/visibility.js";
+import { rankDiscovery, goalStatus } from "../src/lib/planning/plan.js";
 import { evaluateNight } from "../src/lib/planning/evaluate.js";
 import { parseLatLon } from "../src/lib/planning/sites.js";
 import { readFrameSite } from "../src/lib/planning/frameHeader.js";
@@ -215,5 +217,35 @@ for (const c of headerCases) {
     assert.equal(got.object, c.object);
   });
 }
+
+check("Discovery balances the night and season, excluding unavailable targets from normalization", () => {
+  const ideas = [
+    { score: 10, hours90: 10, tonightHours: 4, discoveryScore: 0 },
+    { score: 8, hours90: 100, tonightHours: 3, discoveryScore: 0 },
+    { score: 0, hours90: 500, tonightHours: 0, discoveryScore: 0 }
+  ];
+  rankDiscovery(ideas);
+  assert.equal(ideas[0].discoveryScore, 0.64);
+  assert.equal(ideas[1].discoveryScore, 0.88);
+  assert.equal(ideas[2].discoveryScore, 0);
+  rankDiscovery([]);
+});
+
+check("Integration progress caps excess per filter and never calls a pending goal complete", () => {
+  const done = goalStatus("H", {mode: "hours", hours: 4}, 8*3600, 8*3600, 40, null);
+  const partial = goalStatus("O", {mode: "hours", hours: 6}, 3600, 3600, 40, null);
+  const pending = goalStatus("S", {mode: "match", ref: "ref"}, 0, 0, 40, null);
+  assert.equal(goalProgress([]), null);
+  assert.equal(goalProgress([done]), 1);
+  assert.equal(goalProgress([done, partial]), .5);
+  assert.equal(goalProgress([done, pending]), null);
+});
+
+check("Season urgency bridges brief gaps, ignoring future and open-ended seasons", () => {
+  assert.equal(seasonEnd([3,0,2,1,...Array(10).fill(0),3],2),2);
+  assert.equal(seasonEnd([0,3,3],2),null);
+  assert.equal(seasonEnd([3,3,3],2),null);
+  assert.equal(seasonEnd([3,0,0],2),0);
+});
 
 console.log(`\n${checks} checks passed\n`);

@@ -93,7 +93,7 @@ export function SeasonStrip({ hours, start, maxHours = 10 }: { hours: number[]; 
     const w = hours.slice(i, i + 7);
     weeks.push(w.reduce((a, b) => a + b, 0) / w.length);
   }
-  const W = 3;
+  const W = hours.length <= 90 ? 9 : 3;
   const GAP = 1;
   const H = 18;
   const width = weeks.length * (W + GAP);
@@ -108,8 +108,8 @@ export function SeasonStrip({ hours, start, maxHours = 10 }: { hours: number[]; 
   const best = weeks.indexOf(Math.max(...weeks));
   const bestDate = new Date(y, m - 1, d + best * 7).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
   return (
-    <Tip tip={`Usable hours per night over the next year (weekly mean). Best around ${bestDate}: ${hm(weeks[best] ?? 0)}/night.`}>
-      <svg width={width} height={H + 11} className={styles.season} role="img" aria-label={`Season: best around ${bestDate}`}>
+    <Tip tip={`Usable hours per night over the next ${hours.length} nights (weekly mean). Best around ${bestDate}: ${hm(weeks[best] ?? 0)}/night.`}>
+      <svg viewBox={`0 0 ${width} ${H + 11}`} width={width} height={H + 11} className={styles.season} role="img" aria-label={`Season: best around ${bestDate}`}>
         {weeks.map((h, i) => (
           <rect
             key={i}

@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 
 import { EngineNotice } from "@/components/EngineNotice";
 import { NightConditions } from "@/components/planning/NightConditions";
-import { SkyEvents } from "@/components/planning/SkyEvents";
 import { DewWarning, NightDetails, QualityBadge, dayLabel, nightHref } from "@/components/planning/Nights";
 import { localTime } from "@/components/planning/bits";
 import styles from "@/components/planning/overview.module.css";
@@ -12,9 +11,7 @@ import { hm } from "@/lib/format";
 import { isoDate } from "@/lib/planning/night";
 import type { TargetPlan } from "@/lib/planning/plan";
 import { FILTER_NAMES } from "@/lib/planning/rig";
-import { eventNight, relevantEvents } from "@/lib/telescopius";
 import { loadPlanningData, ratedNights } from "@/server/planning";
-import { loadSkyEvents } from "@/server/telescopius";
 import pageStyles from "../../../library/library.module.css";
 import { targetHref } from "@/lib/planning/planDoc";
 import { ScheduleSection } from "@/components/planning/Schedule";
@@ -70,8 +67,6 @@ export default async function NightPage({ params, searchParams }: { params: Prom
   const recs = result.yours.filter((p) => p.best && p.score > 0).slice(0, RECOMMENDED);
   const ideas = result.ideas.filter((p) => p.best).slice(0, IDEAS);
   const today = isoDate(new Date());
-  const skyEvents = await loadSkyEvents(site.id);
-  const events = relevantEvents(skyEvents?.events ?? []).filter((e) => eventNight(e) === date);
   const schedule = result.schedule;
   const seen = new Set<string>();
   const chartTargets = schedule.blocks
@@ -87,7 +82,7 @@ export default async function NightPage({ params, searchParams }: { params: Prom
   return (
     <main className="page">
       <div className={styles.nav}>
-        <Link href={`/planning?site=${site.id}`}>← Planning</Link>
+        <Link href={`/planning?site=${site.id}&date=${date}`}>← Planning</Link>
         <span style={{ display: "flex", gap: 16 }}>
           {date > today ? (
             <Link href={nightHref(shift(date, -1), site.id)}>‹ {dayLabel(shift(date, -1), { weekday: "short" })}</Link>
@@ -129,13 +124,6 @@ export default async function NightPage({ params, searchParams }: { params: Prom
         <h2 className="section-title">Conditions</h2>
         <NightConditions n={n} grid={result.tonight} />
       </section>
-
-      {events.length ? (
-        <section style={{ marginBottom: 32 }}>
-          <h2 className="section-title">Sky events</h2>
-          <SkyEvents events={events} siteId={site.id} showNight={false} />
-        </section>
-      ) : null}
 
       <section style={{ marginBottom: 32 }}>
         <h2 className="section-title">Schedule</h2>

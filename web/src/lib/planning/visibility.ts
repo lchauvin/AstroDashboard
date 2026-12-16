@@ -39,6 +39,34 @@ export type VisWindow = {
 const MOONLESS_ILLUM = 0.25;
 /** Gaps of up to this many unavailable nights inside a window do not split it. */
 const BRIDGE_NIGHTS = 7;
+
+function windowEnd(ok: boolean[], i: number) {
+  let end = i;
+  let j = i + 1;
+  while (j < ok.length) {
+    if (ok[j]) {
+      end = j;
+      j++;
+      continue;
+    }
+    let k = j;
+    while (k < ok.length && !ok[k] && k - end <= BRIDGE_NIGHTS) k++;
+    if (k < ok.length && ok[k] && k - end <= BRIDGE_NIGHTS) {
+      j = k;
+      continue;
+    }
+    break;
+  }
+  return end;
+}
+
+/** Last available night of the current season, using the same gap rule as plan windows. */
+export function seasonEnd(hours: number[], minimum: number) {
+  const ok = hours.map(h => h >= Math.max(minimum, 1 / 60));
+  if (!ok[0]) return null;
+  const end = windowEnd(ok, 0);
+  return end === ok.length - 1 ? null : end;
+}
 const STEP_MIN = 20;
 
 /** The plan's altitude rule at a site: its limit replaces the site floor; the horizon profile and zones still apply. */
@@ -76,22 +104,7 @@ export function windows(nights: VisNight[], minHours: number): VisWindow[] {
       i++;
       continue;
     }
-    let end = i;
-    let j = i + 1;
-    while (j < nights.length) {
-      if (ok[j]) {
-        end = j;
-        j++;
-        continue;
-      }
-      let k = j;
-      while (k < nights.length && !ok[k] && k - end <= BRIDGE_NIGHTS) k++;
-      if (k < nights.length && ok[k] && k - end <= BRIDGE_NIGHTS) {
-        j = k;
-        continue;
-      }
-      break;
-    }
+    const end = windowEnd(ok, i);
     const run = nights.slice(i, end + 1).filter((_, x) => ok[i + x]);
     const hours = run.reduce((a, n) => a + n.hours, 0);
     out.push({

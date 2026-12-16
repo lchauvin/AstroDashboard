@@ -101,6 +101,12 @@ check("Night of the new moon: dark hours and a few targets", () => {
 const four = [M31, M42, IC1848, M101];
 const s4 = run(four);
 
+check("A visible main target that cannot fill the minimum block explains the missed lock", () => {
+  const s = run([M31], [], { main: M31.key, minBlockHours: 8 });
+  assert.equal(s.blocks.length, 0);
+  assert.match(s.note ?? "", /minimum block/);
+});
+
 check("Blocks are long enough and inside each target's usable time", () => assertValid(s4, four, OPTS));
 
 check("M 31 goes behind the west wall: the schedule moves on and says why", () => {

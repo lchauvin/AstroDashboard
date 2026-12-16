@@ -1,0 +1,228 @@
+.heading,
+.actions,
+.facts,
+.toolbar,
+.best {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.head h1 {
+  font-size: 32px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.heading {
+  margin: 22px 0 10px;
+}
+.heading h2 {
+  margin: 0;
+}
+.heading > a {
+  margin-left: auto;
+}
+.facts,
+.toolbar {
+  color: var(--text-secondary);
+  margin: 12px 0 16px;
+  font-size: 13px;
+}
+.toolbar > span {
+  margin-right: auto;
+}
+.warn {
+  color: var(--status-warn);
+}
+.priority {
+  display: grid;
+  gap: 0 22px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+@media (min-width: 1180px) {
+  .priority {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.filter {
+  display: grid;
+  grid-template-columns: 12px 110px minmax(20px, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.filter > :last-child {
+  text-align: right;
+}
+.track {
+  height: 14px;
+  background: var(--bar-track);
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-chip);
+}
+.track span {
+  position: absolute;
+  inset-block: 0;
+  border-right: 2px solid var(--panel-fill);
+}
+.best {
+  display: inline-flex;
+  font-size: 13px;
+  gap: 6px;
+}
+.toolbar input,
+.toolbar select,
+.actions button,
+.more {
+  font: inherit;
+  background: var(--panel-fill);
+  color: var(--color-text);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-chip);
+  padding: 8px 12px;
+  max-width: 100%;
+}
+.toolbar select,
+.actions button,
+.more,
+.row summary {
+  cursor: pointer;
+}
+.more {
+  display: block;
+  margin: 14px auto;
+  font-size: 13px;
+}
+.actions button[aria-pressed="true"],
+.actions button:hover,
+.more:hover {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--panel-fill));
+}
+.list {
+  border: 1px solid var(--panel-border);
+  background: var(--panel-fill);
+  border-radius: var(--radius-panel);
+}
+.list > p {
+  padding: 16px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 0.8fr 1.15fr 0.9fr 0.85fr minmax(0, 1.45fr);
+  gap: 14px;
+  align-items: center;
+  padding: 15px 18px;
+  border-top: 1px solid var(--color-divider);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.columns > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.columns[aria-hidden] {
+  border: none;
+  font: 11px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-secondary);
+}
+.columns small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.columns svg {
+  max-width: 100%;
+}
+.columns > span:last-child > :last-child {
+  display: flex;
+  max-width: 100%;
+}
+.columns progress,
+.progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 5px;
+  accent-color: var(--color-accent);
+}
+.row[open],
+.row summary:hover {
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
+.row summary::-webkit-details-marker {
+  display: none;
+}
+.name::before {
+  content: "▸";
+  color: var(--color-accent);
+  margin-right: 8px;
+}
+.row[open] .name::before {
+  content: "▾";
+}
+.detail {
+  padding: 0 20px 20px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-x: auto;
+}
+.detail table {
+  width: 100%;
+}
+.detail .actions {
+  margin-top: 16px;
+}
+@media (max-width: 860px) {
+  .columns[aria-hidden] {
+    display: none;
+  }
+  .columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 16px;
+  }
+  .columns > span:first-child {
+    grid-column: 1 / -1;
+  }
+  .columns > span:last-child {
+    grid-column: 1 / -1;
+  }
+  .columns > span[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font: 11px var(--font-mono);
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+  }
+  .toolbar {
+    gap: 8px;
+  }
+  .detail {
+    padding: 0 10px 16px;
+  }
+  .detail th,
+  .detail td {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+}

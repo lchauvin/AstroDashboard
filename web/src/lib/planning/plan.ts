@@ -55,9 +55,11 @@ export type TargetPlan = {
   score: number;
   hours30: number;
   hours90: number;
-  /** Usable hours per night for the season strip (library targets only). */
+  /** Usable hours per night for the season strip (90 nights for discovery, a year for projects by default). */
   season?: number[];
   fit: number;
+  /** Normalized across all eligible ideas before trimming the ranked lists. */
+  discoveryScore?: number;
   /** Filters considered for this target, in suggestion order. */
   relevant: FilterLetter[];
   /** Per filter, 0–1: what a reference bright moon (75 % lit, 60° away) costs. */
@@ -271,6 +273,7 @@ export function plan(input: PlanInput): PlanResult {
       advice: "",
       score: (best?.value ?? 0) * weight,
       hours30,
+      season: kind === "idea" ? h90 : undefined,
       hours90,
       fit,
       relevant,
@@ -323,10 +326,12 @@ export function plan(input: PlanInput): PlanResult {
   }
   // The top new ideas — by score, and by tonight's and the next 90 nights' hours so they can be re-sorted
   // by either — plus every listed target wherever it ranks. Kept in score order.
+  rankDiscovery(ideaPlans);
   const unlisted = ideaPlans.filter((p) => !p.listed);
   const top = (by: (a: TargetPlan, b: TargetPlan) => number) => [...unlisted].sort(by).slice(0, 60);
   const shownIdeas = [
     ...new Set([
+      ...top((a, b) => (b.discoveryScore ?? 0) - (a.discoveryScore ?? 0)),
       ...top((a, b) => b.score - a.score || b.hours90 - a.hours90),
       ...top((a, b) => b.tonightHours - a.tonightHours || b.score - a.score),
       ...top((a, b) => b.hours90 - a.hours90 || b.score - a.score),
@@ -398,6 +403,21 @@ export function plan(input: PlanInput): PlanResult {
     schedule: schedules[0],
     computeMs: Date.now() - t0,
   };
+}
+
+/** A relative opportunity score for discovery only. Don't change schedule weights. */
+export function rankDiscovery(ideas: Pick<TargetPlan, "tonightHours" | "hours90" | "score" | "discoveryScore">[]) {
+  let maxScore = 0, maxHours = 0;
+  for (const p of ideas) {
+    if (p.tonightHours <= 0 || p.score <= 0) continue;
+    maxScore = Math.max(maxScore, p.score);
+    maxHours = Math.max(maxHours, p.hours90);
+  }
+  for (const p of ideas) {
+    p.discoveryScore = p.tonightHours > 0 && p.score > 0
+      ? 0.6 * (p.score / maxScore) + (maxHours ? 0.4 * (p.hours90 / maxHours) : 0)
+      : 0;
+  }
 }
 
 /**
