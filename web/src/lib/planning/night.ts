@@ -16,7 +16,7 @@ import { Body, Equator, Horizon, Illumination, MoonPhase, Observer, SearchAltitu
 
 import { angularSeparation } from "@/lib/astro/angles";
 import { blockedAt } from "./obstructions";
-import type { HorizonPoint, Site } from "./types";
+import type { Site } from "./types";
 
 /** What decides whether a pointing is usable at a site: its floor, its horizon profile and its blocked zones. */
 export type HorizonRule = Pick<Site, "minAlt" | "horizon" | "obstructions">;
@@ -107,19 +107,15 @@ export function horizonAt(site: Pick<Site, "minAlt" | "horizon">, az: number): n
   const prof = site.horizon;
   if (!prof?.length) return site.minAlt;
   if (prof.length === 1) return Math.max(site.minAlt, prof[0].alt);
-  let lo: HorizonPoint = prof[prof.length - 1];
-  let hi: HorizonPoint = prof[0];
-  for (let i = 0; i < prof.length; i++) {
-    if (prof[i].az >= az) {
-      hi = prof[i];
-      lo = i > 0 ? prof[i - 1] : prof[prof.length - 1];
-      break;
-    }
-    if (i === prof.length - 1) {
-      lo = prof[i];
-      hi = prof[0];
-    }
+  // The field sampler makes many queries against the same sorted scan.
+  let left = 0, right = prof.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (prof[mid].az < az) left = mid + 1;
+    else right = mid;
   }
+  const lo = prof[left - 1] ?? prof[prof.length - 1];
+  const hi = prof[left] ?? prof[0];
   const span = ((hi.az - lo.az) % 360 + 360) % 360 || 360;
   const off = ((az - lo.az) % 360 + 360) % 360;
   const alt = lo.alt + ((hi.alt - lo.alt) * off) / span;

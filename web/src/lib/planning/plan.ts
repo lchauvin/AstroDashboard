@@ -30,6 +30,7 @@ import { nightSky, ruleFilter, type RuleChoice } from "./skyrule";
 import { nightPriority, type NightPriority } from "./priority";
 import { SCHEDULE_DEFAULTS, scheduleNight, summarizeSchedule, type NightSchedule, type ScheduleCandidate, type ScheduleOptions, type ScheduleSummary } from "./schedule";
 import type { MatchRevision, PlanTarget, Site } from "./types";
+import { panels } from "./ninaTarget";
 
 export { goalStatus, type GoalStatus };
 
@@ -288,8 +289,8 @@ export function plan(input: PlanInput): PlanResult {
   const yours: TargetPlan[] = [];
   for (const t of input.targets) {
     const info = input.catalogFor(t);
-    const ra = t.pointing?.ra ?? info?.ra;
-    const dec = t.pointing?.dec ?? info?.dec;
+    const ra = t.pointing?.ra ?? t.fields?.[0]?.ra ?? info?.ra;
+    const dec = t.pointing?.dec ?? t.fields?.[0]?.dec ?? info?.dec;
     if (ra == null || dec == null) continue;
     if (t.stage === "finished" && !input.includeFinished) continue;
     yours.push(build("library", t, info, ra, dec));
@@ -341,8 +342,8 @@ export function plan(input: PlanInput): PlanResult {
 
   // Night schedules: your targets and active plans first, new ideas for the gaps.
   const schedOpts: ScheduleOptions = { ...SCHEDULE_DEFAULTS, ...input.schedule };
-  const tier1 = yours.filter((p) => (STAGE_WEIGHT[p.target?.stage ?? "acquiring"] ?? 1) > 0).map((p) => scheduleCandidate(p, schedOpts.main));
-  const tier2 = ideaPlans.map((p) => scheduleCandidate(p, schedOpts.main));
+  const tier1 = yours.filter((p) => (STAGE_WEIGHT[p.target?.stage ?? "acquiring"] ?? 1) > 0).map((p) => scheduleCandidate(p, schedOpts.main, rig));
+  const tier2 = ideaPlans.map((p) => scheduleCandidate(p, schedOpts.main, rig));
   const scheduleDays = Math.min(nights.length, input.scheduleDays ?? 8);
   const schedules = nights.slice(0, Math.max(1, scheduleDays)).map((g, i) =>
     scheduleNight({
@@ -424,7 +425,7 @@ export function rankDiscovery(ideas: Pick<TargetPlan, "tonightHours" | "hours90"
  * A ranked target as the scheduler sees it: the filters it still needs, with their remaining goal hours.
  * The locked main target keeps every relevant filter even with its goals met.
  */
-function scheduleCandidate(p: TargetPlan, main: string | null | undefined): ScheduleCandidate {
+function scheduleCandidate(p: TargetPlan, main: string | null | undefined, rig: PlanRig): ScheduleCandidate {
   const need: ScheduleCandidate["need"] = {};
   const remaining: ScheduleCandidate["remaining"] = {};
   for (const l of p.relevant) {
@@ -440,10 +441,23 @@ function scheduleCandidate(p: TargetPlan, main: string | null | undefined): Sche
       remaining[l] = null;
     }
   }
+  const framing = p.target?.framing;
+  const center = p.target?.framingCenter ?? p;
+  let fields = p.target?.fields ?? [];
+  // A partially acquired mosaic still needs the panels that have no headers yet.
+  if (framing && fields.length < framing.cols * framing.rows) {
+    fields = panels(center.ra, center.dec, rig.fov.width, rig.fov.height, framing)
+      .map(({ ra, dec }) => ({ ra, dec, rotation: framing.rotationDeg }));
+  } else if (!fields.length) {
+    fields = [{ ra: p.ra, dec: p.dec, rotation: null }];
+  } else if (framing) {
+    fields = fields.map((f) => ({ ...f, rotation: f.rotation ?? framing.rotationDeg }));
+  }
   return {
     key: p.key,
     title: p.title,
     subtitle: p.subtitle,
+    camera: { fields, fov: rig.fov, subSeconds: { ...rig.subSeconds, ...p.target?.subSeconds } },
     kind: p.kind === "idea" ? "idea" : p.key.startsWith("plan:") ? "plan" : "library",
     ra: p.ra,
     dec: p.dec,

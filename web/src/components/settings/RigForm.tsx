@@ -179,6 +179,7 @@ export function GoalCapForm({ cap }: { cap: number }) {
 export function ScheduleForm({ saved }: { saved: ScheduleSettings }) {
   const router = useRouter();
   const [v, setV] = useState({ minBlockHours: String(saved.minBlockHours), flatCost: String(saved.flatCost), switchCost: String(saved.switchCost), ideasForGaps: saved.ideasForGaps });
+  const [limit, setLimit] = useState(String(saved.maxObstructionPct ?? 5));
   const [msg, setMsg] = useState<string | null>(null);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -195,6 +196,11 @@ export function ScheduleForm({ saved }: { saved: ScheduleSettings }) {
           <span>Each change of target costs (hours)</span>
           <input className={styles.input} type="number" min={0} max={3} step={0.25} value={v.switchCost} onChange={(e) => setV({ ...v, switchCost: e.target.value })} />
         </label>
+        <label className={styles.field}>
+          <span>Maximum obstructed field (%)</span>
+          <input className={styles.input} type="number" min={0} max={100} step="any" value={limit} onChange={(e) => setLimit(e.target.value)} />
+          <span className={styles.hint}>Counts the horizon and blocked zones on each panel. The centre must stay clear. Degraded zones only warn.</span>
+        </label>
       </div>
       <label className={styles.check}>
         <input type="checkbox" checked={v.ideasForGaps} onChange={(e) => setV({ ...v, ideasForGaps: e.target.checked })} />
@@ -206,7 +212,8 @@ export function ScheduleForm({ saved }: { saved: ScheduleSettings }) {
           className="button button-primary"
           onClick={async () => {
             try {
-              await put({ schedule: { minBlockHours: Number(v.minBlockHours), flatCost: Number(v.flatCost), switchCost: Number(v.switchCost), ideasForGaps: v.ideasForGaps } });
+              if (!limit || !(Number(limit) >= 0 && Number(limit) <= 100)) throw new Error("Enter an obstruction limit from 0 to 100%.");
+              await put({ schedule: { ...v, maxObstructionPct: Number(limit), minBlockHours: Number(v.minBlockHours), flatCost: Number(v.flatCost), switchCost: Number(v.switchCost) } });
               setMsg("Saved.");
               router.refresh();
             } catch (e) {

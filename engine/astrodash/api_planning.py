@@ -47,6 +47,7 @@ NOTIFY_DEFAULTS: dict[str, Any] = {
 
 # Planning → night schedule (web lib/planning/schedule.ts): how a night is cut into targets.
 SCHEDULE_DEFAULTS: dict[str, Any] = {
+    "maxObstructionPct": 5,
     # Shortest block on one target, hours (a last block ending at dawn may be shorter, 30 min at least).
     "minBlockHours": 2,
     # One more filter in a night (one more flat set) must bring at least this many hours' worth.
@@ -290,7 +291,7 @@ def register(app: FastAPI, state) -> None:
     def _check_schedule(g: Any) -> dict[str, Any]:
         if not isinstance(g, dict) or set(g) - set(SCHEDULE_DEFAULTS):
             raise HTTPException(422, detail="schedule: unknown fields")
-        limits = {"minBlockHours": (0.5, 8), "flatCost": (0, 5), "switchCost": (0, 3)}
+        limits = {"minBlockHours": (0.5, 8), "flatCost": (0, 5), "switchCost": (0, 3), "maxObstructionPct": (0, 100)}
         for key, (lo, hi) in limits.items():
             if key in g and (isinstance(g[key], bool) or not isinstance(g[key], (int, float)) or not lo <= g[key] <= hi):
                 raise HTTPException(422, detail=f"schedule.{key} must be between {lo} and {hi}")
@@ -444,10 +445,14 @@ def register(app: FastAPI, state) -> None:
         targets = []
         for rev in lib.revisions.values():
             per_filter, _ = planning.accepted_seconds(rev, summaries, cfg.filter_aliases)
+            # Sessions are oldest first. Keep the latest NINA pointing for each panel.
+            fields = {t["panel"]: {"ra": t["ra"], "dec": t["dec"], "rotation": t["rotation"]}
+                      for s in rev["sessions"] if not s["ignored"] for t in s["targets"]}
             targets.append({
                 "id": rev["id"], "folder": rev["folder"], "catalogId": rev["catalogId"], "name": rev["name"],
                 "revision": rev["revision"], "groupId": rev["groupId"], "stage": rev["stage"]["value"],
                 "pointing": rev["pointing"], "panels": rev["panels"],
+                "fields": list(fields.values()),
                 "panelSeconds": planning.panel_seconds(rev) if rev["panels"] else {},
                 "lastNight": rev["totals"]["last"], "nights": rev["totals"]["nights"],
                 "filters": [{"filter": f, **v} for f, v in per_filter.items()],

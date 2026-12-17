@@ -6,10 +6,12 @@
  */
 
 import assert from "node:assert/strict";
+import { fieldSampler, fieldTrace } from "../src/lib/planning/field.js";
+import { obstructionAtTime, obstructionColor, obstructionStops } from "../src/lib/planning/obstructionScale.js";
 
 import { altAz, nightGrid, usableAt, usableHours } from "../src/lib/planning/night.js";
 import { blockedAt, boxZone, obstructionAt, unwrapPoints, zoneOutline, zoneSummary } from "../src/lib/planning/obstructions.js";
-import { siteSkies } from "../src/lib/planning/plan.js";
+import { plan, siteSkies } from "../src/lib/planning/plan.js";
 import { buildRig } from "../src/lib/planning/rig.js";
 import { SCHEDULE_DEFAULTS, scheduleNight, type ScheduleCandidate } from "../src/lib/planning/schedule.js";
 import { nightSeries } from "../src/lib/planning/series.js";
@@ -136,6 +138,123 @@ check("a blocked zone splits the night, and the block before it says why it ends
   const s = schedule(at("blocked"));
   assert.ok(!s.blocks.some((x) => x.start <= mid.s.t && mid.s.t < x.end), "nothing scheduled behind it");
   assert.ok(s.blocks.some((x) => x.endReason.startsWith("Goes behind the cable")), s.blocks.map((x) => x.endReason).join(" | "));
+});
+
+const meridian = { ...mid.s, lst: 0, t: 0 };
+const field = { ra: 0, dec: 0, rotation: 0 };
+const wide = { width: 4, height: 1 };
+const ridge = { ...open, horizon: [{ az: 0, alt: 44.2 }] };
+const atTransit = (rotation: number, limit: number, site: Site = ridge) =>
+  fieldSampler(site, 45, [{ ...field, rotation }], wide, limit)(meridian, 0, 0);
+
+check("a 4° × 1° field at altitude 45° clears the ridge horizontally but loses 30% vertically", () => {
+  assert.equal(atTransit(0, 0).peak, 0);
+  const rotated = atTransit(90, 40);
+  assert.ok(!rotated.stop && Math.abs(rotated.peak - 30) < 1);
+  assert.deepEqual(rotated, atTransit(270, 40));
+  assert.ok(atTransit(90, 5).stop);
+  assert.ok(!atTransit(90, rotated.peak).stop);
+  assert.equal(atTransit(90, 0, { ...open, minAlt: 44.9 }).peak, 0, "altitude preference applies to the centre");
+});
+
+check("only one corner crosses a zone, with overlapping masks counted once and degraded zones advisory", () => {
+  const corner = { ...boxZone(181, 184, 44, 45, "branches"), mode: "blocked" as const };
+  const sample = (obstructions: Obstruction[]) => atTransit(0, 100, { ...open, obstructions });
+  const p = sample([corner]).peak;
+  assert.ok(p > 10 && p < 20, String(p));
+  assert.equal(sample([corner, { ...corner }]).peak, p);
+  const soft = sample([{ ...corner, mode: "degraded" }]);
+  assert.equal(soft.peak, 0);
+  assert.equal(soft.degraded?.label, "branches");
+  assert.ok(atTransit(0, 5, { ...open, obstructions: [corner] }).stop);
+  assert.ok(atTransit(0, 100, { ...open, horizon: [{ az: 0, alt: 46 }] }).stop);
+});
+
+check("a mosaic is limited by its worst panel, even at the north seam", () => {
+  const north = { ra: 0, dec: 70, rotation: 90 };
+  const branch = { ...boxZone(359, 1, 63, 64, "north"), mode: "blocked" as const };
+  const scan = fieldSampler({ ...open, obstructions: [branch] }, 45, [field, north], wide, 5);
+  assert.ok(scan(meridian, 0, 0).stop);
+});
+
+check("a 300 s exposure can cross an obstacle between two clear endpoints", () => {
+  const crossing = { ...boxZone(179.8, 180.2, 44, 46, "wire"), mode: "blocked" as const };
+  const scan = fieldSampler({ ...open, obstructions: [crossing] }, 45, [field], { width: 0.5, height: 0.3 }, 5);
+  assert.ok(!scan(meridian, -150000, -150000).stop && !scan(meridian, 150000, 150000).stop);
+  const hit = scan(meridian, -150000, 150000).stop;
+  assert.ok(hit && hit.time > -150000 && hit.time < 0 && hit.reason.includes("wire"));
+});
+
+check("a locked target respects the field limit and leaves room for the full last sub", () => {
+  const camera = { fields: [{ ...M42, rotation: 0 }], fov: wide, subSeconds: { H: 300 } };
+  const run = (limit: number) => scheduleNight({ grid, site: at("blocked"), skies, sky: null,
+    targets: [{ ...cand, camera }], ideas: [], options: { ...SCHEDULE_DEFAULTS, minBlockHours: 1, main: cand.key, maxObstructionPct: limit } });
+  const s = run(5);
+  const first = s.blocks[0];
+  const last = first.segments[first.segments.length - 1];
+  assert.ok(first.field?.stop && first.field.stop.pct! > 5 && first.field.peak <= 5);
+  assert.ok(first.end < first.field.stop.time && first.end <= run(100).blocks[0].end);
+  assert.equal(last.lastStart! + 300000, first.end);
+  assert.equal(last.end, first.end);
+  const trace = fieldTrace(at("blocked"), open.lat, grid.samples[0], camera.fields, wide, grid.dusk!, grid.dawn!);
+  assert.equal(trace.at(-1)?.t, grid.dawn);
+  assert.ok(obstructionAtTime(trace, first.end) <= 5);
+  assert.ok(obstructionAtTime(trace, first.field.stop.time) > 5);
+  assert.ok(obstructionAtTime(trace, mid.s.t) > 95, "still measures the field behind the obstruction");
+  assert.equal(obstructionAtTime(trace, s.blocks.at(-1)!.start), 0);
+  assert.ok(Math.abs(s.coveredHours + s.gaps.reduce((h, g) => h + g.hours, 0) - grid.darkHours) < 1e-8);
+  assert.ok(s.gaps.some((g) => g.start === first.end));
+});
+
+check("the scheduler cannot assign a sub longer than the available window", () => {
+  const camera = { fields: [{ ...M42, rotation: null }], fov: wide, subSeconds: { H: 3600 } };
+  const i = grid.samples.indexOf(mid.s);
+  const short = { ...grid, samples: grid.samples.slice(i, i + 4), dusk: mid.s.t - 300000, dawn: mid.s.t + 2100000, darkHours: 2 / 3 };
+  const result = scheduleNight({ grid: short, site: open, skies, sky: null, targets: [{ ...cand, camera }], ideas: [],
+    options: { ...SCHEDULE_DEFAULTS, minBlockHours: 0.5, main: cand.key } });
+  assert.equal(result.blocks.length, 0);
+});
+
+check("a partly acquired plan uses every planned panel, its camera angle and its own sub length", () => {
+  const result = plan({
+    site: open, date: grid.date, rig, catalogFor: () => null, ideas: [], match: {}, calibration: null,
+    goalCapHours: 100, calendarDays: 1, seasonDays: 0, schedule: { main: cand.key, maxObstructionPct: 2.5 },
+    targets: [{
+      id: cand.key, catalogId: cand.title, name: cand.title, groupId: cand.key, folder: "", revision: 1,
+      stage: "acquiring", pointing: M42, fields: [{ ...M42, rotation: null }], panels: ["1"], nights: 1,
+      lastNight: null, filters: [], goals: { H: { mode: "hours", hours: 12 } }, goalsSource: "dashboard",
+      framing: { rotationDeg: 32, rows: 1, cols: 2, overlapPct: 20 }, subSeconds: { H: 180 },
+    }],
+  });
+  const block = result.schedule.blocks[0];
+  assert.deepEqual(block.field?.fields.map((f) => f.rotation), [32, 32]);
+  assert.equal(block.field?.limit, 2.5);
+  assert.equal(block.segments[0].lastStart, block.end - 180000);
+  assert.equal(result.calendar[0].schedule?.blocks[0].end, block.end);
+});
+
+check("fast crossings fade in and out without changing obstruction readings or shifting the red peak", () => {
+  const minute = 60_000;
+  const trace = [{ t: 0, pct: 0 }, { t: 60 * minute, pct: 0 }, { t: 61 * minute, pct: 10 },
+    { t: 62 * minute, pct: 0 }, { t: 120 * minute, pct: 0 }];
+  const green = obstructionColor(0, 5), red = obstructionColor(10, 5);
+  assert.notEqual(green, red);
+  assert.equal(obstructionColor(5, 5), red);
+  assert.equal(obstructionColor(5.01, 5), red);
+  assert.notEqual(obstructionColor(5.01, 10), red);
+  for (const limit of [5, 0]) {
+    const stops = obstructionStops(trace, limit);
+    assert.equal(stops[0].color, green);
+    assert.equal(stops.at(-1)?.color, green);
+    assert.ok(stops.every((s, i) => i === 0 || s.t > stops[i - 1].t));
+    assert.deepEqual(stops.filter((s) => s.color === red).map((s) => s.t), [61 * minute]);
+    assert.ok(new Set(stops.map((s) => s.color)).size > 10);
+    assert.deepEqual(obstructionStops([{ t: 0, pct: 0 }, { t: 1, pct: 0 }], limit),
+      [{ t: 0, color: green }, { t: 1, color: green }]);
+  }
+  assert.equal(obstructionAtTime(trace, 60 * minute), 0);
+  assert.equal(obstructionAtTime(trace, 60.5 * minute), 5);
+  assert.equal(obstructionAtTime(trace, 61 * minute), 10);
 });
 
 console.log(`verify-obstructions: ${checks} checks passed`);

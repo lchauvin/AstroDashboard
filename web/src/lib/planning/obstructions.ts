@@ -87,6 +87,15 @@ function hit(c: Compiled, alt: number, az: number): boolean {
   return c.z.shape === "line" ? nearLine(c.pts, x, alt, c.half) : inPolygon(c.pts, x, alt);
 }
 
+/** Conservative bounding-box test for a moving sensor, including zones that cross north. */
+export function zonesNear(zones: Obstruction[] | undefined, alt: number, az: number, radius: number, azRadius: number): boolean {
+  if (!zones?.length) return false;
+  return compile(zones).some((c) =>
+    alt + radius >= c.altMin && alt - radius <= c.altMax &&
+    Math.abs(wrap180(az - (c.azMin + c.azMax) / 2)) <= azRadius + (c.azMax - c.azMin) / 2
+  );
+}
+
 /** The zone a pointing is behind, a blocked one before a degraded one; null when the sky is open there. */
 export function obstructionAt(zones: Obstruction[] | null | undefined, alt: number, az: number): Obstruction | null {
   if (!zones?.length) return null;

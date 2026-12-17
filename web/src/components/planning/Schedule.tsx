@@ -12,6 +12,17 @@ import styles from "./schedule.module.css";
 
 const range = (a: number, b: number) => `${localTime(a)}–${localTime(b)}`;
 
+function FieldInfo({ field }: { field: NonNullable<ScheduleBlock["field"]> }) {
+  const { fields, fov } = field;
+  const rotations = [...new Set(fields.map(({ rotation }) => rotation == null ? "0° assumed" : `${+rotation.toFixed(2)}°`))];
+  return (
+    <div className={styles.why}>
+      Field {fov.width.toFixed(2)}° × {fov.height.toFixed(2)}° · PA {rotations.join(", ")}
+      {fields.length > 1 ? ` · worst of ${fields.length} panels` : ""}
+    </div>
+  );
+}
+
 function KindBadge({ kind }: { kind: ScheduleBlock["kind"] }) {
   if (kind === "plan") return <Badge tone="muted">Plan</Badge>;
   if (kind === "idea") return <Badge tone="accent">New idea</Badge>;
@@ -54,7 +65,7 @@ export function ScheduleSection({
     <>
       {s.note ? <p className="muted">{s.note}</p> : null}
       {s.blocks.length ? (
-        <ScheduleChart targets={targets} blocks={s.blocks.map((b) => ({ key: b.key, title: b.title, start: b.start, end: b.end, segments: b.segments }))} cloudy={cloudy} gaps={gaps} />
+        <ScheduleChart targets={targets} limit={s.blocks[0].field?.limit ?? 0} blocks={s.blocks.map((b) => ({ key: b.key, title: b.title, start: b.start, end: b.end, segments: b.segments }))} cloudy={cloudy} gaps={gaps} />
       ) : (
         <p className="muted">None of your targets or plans is up long enough in the dark this night, or every goal is met.</p>
       )}
@@ -80,14 +91,21 @@ export function ScheduleSection({
                     <span key={x.start}>
                       <FilterChip filter={x.letter} /> {FILTER_NAMES[x.letter]}{" "}
                       <span className={styles.segTime}>{b.segments.length > 1 ? range(x.start, x.end) : hm(x.hours)}</span>
+                      {x.subSeconds ? <span className={styles.segTime}>
+                        {x.lastStart != null ? ` · Start last ${x.subSeconds}s sub by ${localTime(x.lastStart)}` : ` · No full ${x.subSeconds}s sub fits`}
+                      </span> : null}
                     </span>
                   ))}
                 </div>
-                <div className={styles.why}>Ends: {b.endReason}.</div>
+                <div className={styles.why}>
+                  {b.field?.stop ? `Predicted at ${localTime(b.field.stop.time)} · ` : "Ends · "}{b.endReason}
+                  {b.field?.stop?.pct != null ? ` · ${b.field.stop.pct.toFixed(1)}% obstructed` : ""}.
+                </div>
+                {b.field ? <FieldInfo field={b.field} /> : null}
                 {b.degraded?.length ? (
                   <div className={styles.why}>
                     <Tip tip="A degraded zone (Settings › Sites): the time is still shot, but through it the frames get less light and may show a streak.">
-                      <span>Behind {b.degraded.map((d) => `${d.label || "a degraded zone"} ${range(d.start, d.end)}`).join(", ")} (degraded).</span>
+                      <span>Field overlaps {b.degraded.map((d) => `${d.label || "a degraded zone"} ${range(d.start, d.end)}`).join(", ")} (degraded).</span>
                     </Tip>
                   </div>
                 ) : null}

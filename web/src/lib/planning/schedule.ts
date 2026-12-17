@@ -38,8 +38,9 @@ import { ruleFilter, type NightSky } from "./skyrule";
 import type { FilterLetter } from "./rig";
 import { angularSeparation } from "@/lib/astro/angles";
 import type { Obstruction, ScheduleSettings } from "./types";
+import { fieldSampler, FIELD_STEP_MS, type Field, type FieldWindow } from "./field";
 
-export const SCHEDULE_DEFAULTS: ScheduleSettings = { minBlockHours: 2, flatCost: 1, switchCost: 0.25, ideasForGaps: true };
+export const SCHEDULE_DEFAULTS: ScheduleSettings = { minBlockHours: 2, flatCost: 1, switchCost: 0.25, ideasForGaps: true, maxObstructionPct: 5 };
 
 export type ScheduleOptions = ScheduleSettings & {
   /** Lock this target on all of its usable time; the rest of the night is filled around it. */
@@ -51,6 +52,7 @@ export type ScheduleOptions = ScheduleSettings & {
 export type CandidateKind = "library" | "plan" | "idea";
 
 export type ScheduleCandidate = {
+  camera?: { fields: Field[]; fov: { width: number; height: number }; subSeconds: Partial<Record<FilterLetter, number>> };
   key: string;
   title: string;
   subtitle: string;
@@ -69,11 +71,18 @@ export type ScheduleCandidate = {
   listed?: boolean;
 };
 
-export type ScheduleSegment = { letter: FilterLetter; start: number; end: number; hours: number };
+export type ScheduleSegment = { letter: FilterLetter; start: number; end: number; hours: number; subSeconds?: number; lastStart?: number };
 
 export type ScheduleAlternative = { key: string; title: string; kind: CandidateKind; coverage: number; sharesFilters: boolean };
 
 export type ScheduleBlock = {
+  field?: {
+    peak: number;
+    limit: number;
+    fields: Field[];
+    fov: { width: number; height: number };
+    stop?: FieldWindow["stop"];
+  };
   key: string;
   title: string;
   subtitle: string;
@@ -138,6 +147,7 @@ const MAX_TIER1 = 25;
 const MAX_TIER2 = 30;
 
 type Prepared = {
+  windows: (FieldWindow | undefined)[];
   c: ScheduleCandidate;
   usable: boolean[];
   alt: number[];
@@ -159,6 +169,7 @@ function prepare(
   skies: Partial<Record<FilterLetter, FilterSky>>,
   sky: NightSky | null,
   main: boolean,
+  limit?: number,
 ): Prepared {
   const n = grid.samples.length;
   const usable: boolean[] = new Array(n).fill(false);
@@ -166,13 +177,23 @@ function prepare(
   const az: number[] = new Array(n);
   const zone: (Obstruction | null)[] = new Array(n).fill(null);
   const samples: (TargetSample & { i: number })[] = [];
+  const windows: Prepared["windows"] = [];
+  const check = c.camera && limit != null ? fieldSampler(site, grid.site.lat, c.camera.fields, c.camera.fov, limit) : null;
+  const half = grid.stepMinutes * 30_000;
   grid.samples.forEach((s, i) => {
     const p = altAz(s.lst, c.ra, c.dec, grid.site.lat);
     alt[i] = p.alt;
     az[i] = p.az;
-    if (usableAt(site, p.alt, p.az)) {
+    if (check) {
+      const end = i === n - 1 && grid.dawn != null ? grid.dawn : s.t + half;
+      const w = check(s, s.t - half, end);
+      windows[i] = w;
+      if (w.stop) return;
+      zone[i] = w.degraded;
+    }
+    if (check || usableAt(site, p.alt, p.az)) {
       usable[i] = true;
-      zone[i] = obstructionAt(site.obstructions, p.alt, p.az);
+      if (!check) zone[i] = obstructionAt(site.obstructions, p.alt, p.az);
       samples.push({ i, t: s.t, alt: p.alt, az: p.az, moonAlt: s.moonAlt, moonSep: s.moonAlt > 0 ? angularSeparation(c.ra, c.dec, s.moonRa, s.moonDec) : 180 });
     }
   });
@@ -195,7 +216,7 @@ function prepare(
   }
   const runEnd = new Int32Array(n);
   for (let i = n - 1; i >= 0; i--) runEnd[i] = usable[i] ? (i + 1 < n && usable[i + 1] ? runEnd[i + 1] : i + 1) : 0;
-  return { c: { ...c, letters }, usable, alt, az, zone, value, runEnd, usableCount: samples.length, main };
+  return { c: { ...c, letters }, usable, alt, az, zone, windows, value, runEnd, usableCount: samples.length, main };
 }
 
 /** Every filter set to try: `free` plus up to `maxExtra` more from `pool`. */
@@ -213,6 +234,16 @@ function filterSets(pool: FilterLetter[], free: FilterLetter[], maxExtra: number
 
 type RawBlock = { p: Prepared; i: number; k: number };
 
+type SolverOptions = {
+  minSteps: number;
+  shortSteps: number;
+  switchCost: number;
+  flatCost: number;
+  seconds: (i: number, k: number) => number;
+};
+
+const exposure = (p: Prepared, l: FilterLetter) => p.c.camera?.subSeconds[l] ?? 0;
+
 /**
  * Best blocks over samples [a, b) with the filters `set` (`free` ones cost nothing).
  * Returns the total (hours' worth, flats and switches taken off) and the blocks.
@@ -226,9 +257,9 @@ function solve(
   vmax: number,
   h: number,
   n: number,
-  opts: { minSteps: number; shortSteps: number; switchCost: number; flatCost: number },
+  opts: SolverOptions,
 ): { score: number; blocks: RawBlock[] } {
-  type Prep2 = { p: Prepared; prefix: Float64Array; ok: Uint8Array; capSteps: number };
+  type Prep2 = { p: Prepared; prefix: Float64Array; ok: Uint8Array; capSteps: number; shortest: number };
   const usable: Prep2[] = [];
   for (const p of preps) {
     const letters = set.filter((l) => p.value.has(l));
@@ -248,7 +279,7 @@ function solve(
       const r = p.c.remaining[l];
       capSteps += r == null ? Infinity : r / h;
     }
-    usable.push({ p, prefix, ok, capSteps });
+    usable.push({ p, prefix, ok, capSteps, shortest: Math.min(...letters.map((l) => exposure(p, l))) });
   }
   const len = b - a;
   const best = new Float64Array(len + 1).fill(-Infinity);
@@ -266,6 +297,7 @@ function solve(
       if (!u.ok[i]) return;
       const end = Math.min(u.p.runEnd[i + a], b) - a;
       const span = (k: number) => {
+        if (u.shortest > opts.seconds(i + a, k + a)) return -Infinity;
         const steps = k - i;
         const v = (u.prefix[k] - u.prefix[i]) * Math.min(1, u.capSteps / steps);
         return h * (steps + v + (u.p.main ? MAIN_BONUS * steps : 0)) - opts.switchCost;
@@ -306,7 +338,7 @@ function bestOver(
   vmax: number,
   h: number,
   n: number,
-  opts: { minSteps: number; shortSteps: number; switchCost: number; flatCost: number },
+  opts: SolverOptions,
 ) {
   const pool = [...new Set(preps.flatMap((p) => [...p.value.keys()]))];
   let top: { score: number; blocks: RawBlock[]; set: FilterLetter[] } | null = null;
@@ -335,8 +367,8 @@ function idleRuns(blocks: RawBlock[], n: number): [number, number][] {
 }
 
 /** Filters per sample inside a block, then short runs merged so the changes are few. */
-function assignFilters(bl: RawBlock, set: FilterLetter[], remainingSteps: Map<FilterLetter, number>, minSeg: number): FilterLetter[] {
-  const letters = set.filter((l) => bl.p.value.has(l));
+function assignFilters(bl: RawBlock, set: FilterLetter[], remainingSteps: Map<FilterLetter, number>, minSeg: number, seconds: SolverOptions["seconds"]): FilterLetter[] {
+  const letters = set.filter((l) => bl.p.value.has(l) && exposure(bl.p, l) <= seconds(bl.i, bl.k));
   const pick: FilterLetter[] = [];
   for (let i = bl.i; i < bl.k; i++) {
     let choice: FilterLetter | null = null;
@@ -359,7 +391,9 @@ function assignFilters(bl: RawBlock, set: FilterLetter[], remainingSteps: Map<Fi
       else runs.push({ l, s: i, e: i + 1 });
     });
     if (runs.length < 2) break;
-    const short = runs.map((r, ri) => ({ r, ri })).filter(({ r }) => r.e - r.s < minSeg).sort((x, y) => x.r.e - x.r.s - (y.r.e - y.r.s))[0];
+    const short = runs.map((r, ri) => ({ r, ri }))
+      .filter(({ r }) => r.e - r.s < minSeg || seconds(bl.i + r.s, bl.i + r.e) < exposure(bl.p, r.l))
+      .sort((x, y) => x.r.e - x.r.s - (y.r.e - y.r.s))[0];
     if (!short) break;
     const worth = (l: FilterLetter) => {
       let s = 0;
@@ -396,7 +430,10 @@ export function scheduleNight(input: {
   if (!n) return { ...empty, computeMs: Date.now() - t0 };
   const exclude = new Set(o.exclude ?? []);
   const mainKey = o.main && !exclude.has(o.main) ? o.main : null;
+  const start = (i: number) => grid.samples[i].t - (step * 60_000) / 2;
+  const end = (k: number) => (k >= n ? grid.dawn ?? grid.samples[n - 1].t + (step * 60_000) / 2 : start(k));
   const opts = {
+    seconds: (i: number, k: number) => (end(k) - start(i)) / 1000,
     minSteps: Math.max(1, Math.round((o.minBlockHours * 60) / step)),
     shortSteps: Math.max(1, Math.round(SHORT_LAST_MINUTES / step)),
     switchCost: o.switchCost,
@@ -407,7 +444,7 @@ export function scheduleNight(input: {
   const mainIdea = mainKey ? input.ideas.find((c) => c.key === mainKey) : undefined;
   const tier1Pool = [...input.targets, ...(mainIdea ? [mainIdea] : [])].filter((c) => !exclude.has(c.key) && c.letters.length);
   const prep1 = tier1Pool
-    .map((c) => prepare(c, grid, site, skies, sky, c.key === mainKey))
+    .map((c) => prepare(c, grid, site, skies, sky, c.key === mainKey, o.maxObstructionPct))
     .filter((p) => p.usableCount > 0 && p.value.size > 0)
     .map((p) => ({ p, worth: total(p) }))
     .sort((x, y) => Number(y.p.main) - Number(x.p.main) || y.worth - x.worth)
@@ -415,7 +452,7 @@ export function scheduleNight(input: {
     .map((x) => x.p);
   const vmax = Math.max(1e-9, ...prep1.map(maxValue));
   let note: string | null = null;
-  if (mainKey && !prep1.some((p) => p.main)) note = "The chosen target is not above the horizon in darkness this night.";
+  if (mainKey && !prep1.some((p) => p.main)) note = "The chosen target has no usable window within the altitude and obstruction limits tonight.";
 
   const r1 = prep1.length ? bestOver(prep1, 0, n, [], MAX_FLATS, vmax, h, n, opts) : null;
   const raw: { bl: RawBlock; set: FilterLetter[] }[] = (r1?.blocks ?? []).map((bl) => ({ bl, set: r1!.set }));
@@ -437,7 +474,8 @@ export function scheduleNight(input: {
         .filter((x) => x.w > 0)
         .sort((x, y) => y.w - x.w)
         .slice(0, MAX_TIER2)
-        .map((x) => x.p);
+        // Only project the sensors for the shortlisted ideas.
+        .map(({ p }) => p.c.camera ? prepare(p.c, grid, site, skies, sky, false, o.maxObstructionPct) : p);
       const vmax2 = Math.max(vmax, ...prep2.map(maxValue));
       for (const [s, e] of gaps) {
         const r2 = prep2.length ? bestOver(prep2, s, e, used, 2, vmax2, h, n, ideaOpts) : null;
@@ -456,13 +494,11 @@ export function scheduleNight(input: {
       for (const [l, r] of Object.entries(bl.p.c.remaining)) if (r != null) rem.set(l as FilterLetter, r / h);
       remaining.set(bl.p.c.key, rem);
     }
-    const pick = assignFilters(bl, set, rem, minSeg);
+    const pick = assignFilters(bl, set, rem, minSeg, opts.seconds);
     pick.forEach((l) => flats.add(l));
     return pick;
   });
 
-  const start = (i: number) => grid.samples[i].t - (step * 60_000) / 2;
-  const end = (k: number) => (k >= n ? grid.dawn ?? grid.samples[n - 1].t + (step * 60_000) / 2 : start(k));
   const all = [...prep1, ...prep2];
   const blocks: ScheduleBlock[] = raw.map(({ bl }, bi) => {
     const pick = picks[bi];
@@ -473,21 +509,54 @@ export function scheduleNight(input: {
       if (last && last.letter === l) last.end = end(i + 1);
       else segments.push({ letter: l, start: start(i), end: end(i + 1), hours: 0 });
     });
-    for (const x of segments) x.hours = (x.end - x.start) / 3_600_000;
-    const degraded = zoneRuns(bl.p.zone.slice(bl.i, bl.k), (z) => z).map((r) => ({ label: r.zone.label, start: start(bl.i + r.from), end: end(bl.i + r.to) }));
     const next = raw[bi + 1]?.bl;
+    const { camera } = bl.p.c;
+    const stop = bl.p.windows[bl.k]?.stop;
+    const last = segments[segments.length - 1];
+    const seconds = camera?.subSeconds[last.letter];
+    let peak = Math.max(0, ...bl.p.windows.slice(bl.i, bl.k).map((w) => w?.peak ?? 0));
+    const zones = bl.p.zone.slice(bl.i, bl.k);
+    // When the next slot is idle, reclaim complete subs before its first failed sample.
+    // Leave one sampling interval between the last exposure and the failure.
+    if (stop && seconds && seconds > 0 && next?.i !== bl.k) {
+      const sub = seconds * 1000;
+      const extra = Math.floor((stop.time - FIELD_STEP_MS - last.end) / sub);
+      if (extra > 0 && camera) {
+        const scan = fieldSampler(site, grid.site.lat, camera.fields, camera.fov, o.maxObstructionPct);
+        const w = scan(grid.samples[bl.k], last.end, last.end + extra * sub);
+        if (!w.stop) {
+          peak = Math.max(peak, w.peak);
+          zones.push(w.degraded);
+          last.end += extra * sub;
+        }
+      }
+    }
+    for (const x of segments) {
+      x.hours = (x.end - x.start) / 3_600_000;
+      const sub = camera?.subSeconds[x.letter];
+      if (sub && sub > 0) {
+        x.subSeconds = sub;
+        if (x.start + sub * 1000 <= x.end) x.lastStart = x.end - sub * 1000;
+      }
+    }
+    const degraded = zoneRuns(zones, (z) => z).map((r) => ({
+      label: r.zone.label, start: start(bl.i + r.from), end: Math.min(last.end, end(bl.i + r.to)),
+    }));
     return {
       key: bl.p.c.key,
       title: bl.p.c.title,
       subtitle: bl.p.c.subtitle,
       kind: bl.p.c.kind,
-      ra: bl.p.c.ra,
-      dec: bl.p.c.dec,
+      ra: camera?.fields.length === 1 ? camera.fields[0].ra : bl.p.c.ra,
+      dec: camera?.fields.length === 1 ? camera.fields[0].dec : bl.p.c.dec,
       start: start(bl.i),
-      end: end(bl.k),
-      hours: (end(bl.k) - start(bl.i)) / 3_600_000,
+      end: last.end,
+      hours: (last.end - start(bl.i)) / 3_600_000,
       segments,
-      endReason: endReason(bl, next, site, n, raw.slice(0, bi).some((r) => r.bl.p.c.key === next?.p.c.key)),
+      field: camera ? {
+        peak, limit: o.maxObstructionPct, fields: camera.fields, fov: camera.fov, stop,
+      } : undefined,
+      endReason: stop?.reason ?? endReason(bl, next, site, n, raw.slice(0, bi).some((r) => r.bl.p.c.key === next?.p.c.key)),
       ...(degraded.length ? { degraded } : {}),
       main: bl.p.main,
       alternatives: alternatives(bl, all, flats),
@@ -496,11 +565,13 @@ export function scheduleNight(input: {
 
   const gaps: ScheduleGap[] = idleRuns(raw.map((r) => r.bl), n).map(([s, e]) => {
     const anyUp = all.some((p) => p.usable.slice(s, e).some(Boolean));
+    const previous = raw.findIndex(({ bl }) => bl.k === s);
+    const from = blocks[previous]?.end ?? start(s);
     return {
-      start: start(s),
+      start: from,
       end: end(e),
-      hours: (end(e) - start(s)) / 3_600_000,
-      reason: anyUp ? `Only windows shorter than the ${hours(o.minBlockHours)} minimum` : "Nothing you are shooting is above the horizon",
+      hours: (end(e) - from) / 3_600_000,
+      reason: anyUp ? "No block fits the exposure lengths and schedule settings" : "No target available within altitude and obstruction limits",
     };
   });
   return {

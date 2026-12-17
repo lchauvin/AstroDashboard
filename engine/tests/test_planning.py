@@ -79,6 +79,27 @@ def test_normalize_site_keeps_obstruction_zones():
         planning.normalize_site({**base, "obstructions": [{"shape": "line", "points": [{"az": 1}, {"az": 3, "alt": 4}]}]})
 
 
+def test_planning_uses_latest_nonignored_field(data_root, tmp_path):
+    from .conftest import light, write_fits
+
+    root = data_root / "IC 1848 (Soul Nebula)" / ".SessionData"
+    for day, angle in (("01", 42), ("02", 105)):
+        write_fits(root / f"NIGHT_2026-02-{day}" / "LIGHT" / "H" / "target.fits",
+                   **light(FILTER="H", OBJCTRA="01 00 00", OBJCTDEC="+41 00 00", OBJCTROT=angle))
+    app = create_app(Config(data_root=data_root, db_path=tmp_path / "test.db"), scan_on_start=False)
+    with TestClient(app) as client:
+        app.state.engine._run_scan()
+        rev = "ic-1848-soul-nebula"
+
+        def fields():
+            targets = client.get("/api/planning/context").json()["targets"]
+            return next(t["fields"] for t in targets if t["id"] == rev)
+
+        assert fields() == [{"ra": 15, "dec": 41, "rotation": 105}]
+        client.put(f"/api/revisions/{rev}/sessions/NIGHT_2026-02-02/ignored", json={"ignored": True})
+        assert fields() == [{"ra": 15, "dec": 41, "rotation": 42}]
+
+
 def test_sites_goals_settings_api(data_root, tmp_path):
     cfg = Config(data_root=data_root, db_path=tmp_path / "var" / "p.db")
     app = create_app(cfg, scan_on_start=False)
@@ -134,9 +155,15 @@ def test_sites_goals_settings_api(data_root, tmp_path):
         assert client.put("/api/settings", json={"notify": {"dashboardUrl": "ftp://x"}}).status_code == 422
         assert client.put("/api/settings", json={"notify": {"bogus": 1}}).status_code == 422
         sched = client.get("/api/settings").json()["settings"]["schedule"]
-        assert sched == {"minBlockHours": 2, "flatCost": 1, "switchCost": 0.25, "ideasForGaps": True}
+        assert sched == {"minBlockHours": 2, "flatCost": 1, "switchCost": 0.25, "ideasForGaps": True, "maxObstructionPct": 5}
+        for value in (-1, 101, False, "5"):
+            assert client.put("/api/settings", json={"schedule": {"maxObstructionPct": value}}).status_code == 422
+        for value in (0, 100, 2.5):
+            saved = client.put("/api/settings", json={"schedule": {"maxObstructionPct": value}}).json()
+            assert saved["settings"]["schedule"]["maxObstructionPct"] == value
         sched = client.put("/api/settings", json={"schedule": {"minBlockHours": 1.5}}).json()["settings"]["schedule"]
         assert sched["minBlockHours"] == 1.5 and sched["flatCost"] == 1 and sched["ideasForGaps"] is True
+        assert sched["maxObstructionPct"] == 2.5
         assert client.put("/api/settings", json={"schedule": {"minBlockHours": 0.1}}).status_code == 422
         assert client.put("/api/settings", json={"schedule": {"flatCost": True}}).status_code == 422
         assert client.put("/api/settings", json={"schedule": {"ideasForGaps": 1}}).status_code == 422

@@ -111,6 +111,11 @@ export type PlanTarget = {
   groupId: string;
   stage: string;
   pointing: { ra: number; dec: number } | null;
+  /** Most recent NINA target per panel, position angle east of north. */
+  fields?: { ra: number; dec: number; rotation: number | null }[];
+  framing?: import("./planDoc").PlanFraming | null;
+  framingCenter?: { ra: number; dec: number };
+  subSeconds?: Record<string, number>;
   panels: string[];
   /** A mosaic's acquired seconds per panel and filter (absent or {} for a single field). */
   panelSeconds?: Record<string, Record<string, number>>;
@@ -177,6 +182,7 @@ export type NotifySettings = {
 };
 
 export type ScheduleSettings = {
+  maxObstructionPct: number;
   /** Shortest block on one target, hours (a last block ending at dawn may be shorter, 30 min at least). */
   minBlockHours: number;
   /** One more filter in a night (one more flat set) must bring at least this many hours' worth. */

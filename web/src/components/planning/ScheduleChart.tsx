@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useMemo, useState, type PointerEvent } from "react";
+import type { FieldReading } from "@/lib/planning/field";
+import { obstructionAtTime, obstructionColor, obstructionLegend, obstructionStops } from "@/lib/planning/obstructionScale";
 
 import { filterColor } from "@/lib/format";
 import type { SeriesPoint } from "@/lib/planning/series";
@@ -9,22 +11,34 @@ import styles from "./charts.module.css";
 import sched from "./schedule.module.css";
 
 const W = 760;
-const H = 280;
-const M = { l: 38, r: 14, t: 14, b: 26 };
+const H = 300;
+const M = { l: 38, r: 14, t: 14, b: 46 };
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
 
 export type ChartBlock = { key: string; title: string; start: number; end: number; segments: { letter: string; start: number; end: number }[] };
-export type ChartTarget = { key: string; title: string; points: SeriesPoint[] };
+export type ChartTarget = { key: string; title: string; points: SeriesPoint[]; trace: FieldReading[] };
 
-/**
- * The night schedule over one night: every scheduled target's altitude (thin, all night), drawn thick
- * and coloured by filter while it is the one being shot; its usable floor (site floor and horizon at its
- * azimuth) dotted during its block; darkness and twilight bands; cloudy forecast hours hatched. Where a block's
- * target is behind a zone above the horizon (a cable: degraded, still shot), its line is underlined in amber.
- */
-export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: ChartTarget[]; blocks: ChartBlock[]; cloudy: { start: number; end: number }[]; gaps: { start: number; end: number }[] }) {
-  const [hover, setHover] = useState<number | null>(null);
+function atTime(points: SeriesPoint[], t: number) {
+  const i = points.findIndex((p) => p.t >= t);
+  if (i <= 0) return i === 0 ? points[0] : points[points.length - 1];
+  const a = points[i - 1], b = points[i];
+  const u = (t - a.t) / (b.t - a.t);
+  return { ...(u < 0.5 ? a : b), t, alt: a.alt + u * (b.alt - a.alt) };
+}
+
+/** Thin strokes cover the night, thick ones show scheduled imaging. Both use the same
+ * time-aligned obstruction gradient. Filter changes have their own strip below the plot. */
+export function ScheduleChart({ targets, blocks, limit, cloudy, gaps }: {
+  targets: ChartTarget[];
+  blocks: ChartBlock[];
+  limit: number;
+  cloudy: { start: number; end: number }[];
+  gaps: { start: number; end: number }[];
+}) {
+  const id = useId().replace(/:/g, "");
+  const [hover, setHover] = useState<{ t: number; y: number } | null>(null);
+  const gradients = useMemo(() => targets.map((tg) => obstructionStops(tg.trace, limit)), [targets, limit]);
   const ref = targets[0]?.points ?? [];
   if (ref.length < 2) return null;
   const t0 = ref[0].t;
@@ -48,28 +62,51 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
   first.setMinutes(0, 0, 0);
   for (let t = first.getTime() + 3_600_000; t < t1; t += 3_600_000) ticks.push(t);
 
-  const within = (pts: SeriesPoint[], a: number, b: number) => pts.filter((p) => p.t >= a - 1 && p.t <= b + 1);
-  const hoverT = hover;
+  const tracks = targets.map((tg, i) => ({
+    ...tg,
+    d: path(tg.points, (p) => p.alt),
+    stroke: `url(#${id}-field-${i})`,
+  }));
+  const hoverT = hover?.t ?? null;
   const current = hoverT != null ? blocks.find((b) => hoverT >= b.start && hoverT < b.end) : undefined;
-  const near = (pts: SeriesPoint[], t: number) => pts.reduce((a, p) => (Math.abs(p.t - t) < Math.abs(a.t - t) ? p : a), pts[0]);
+  const hovered = hover && tracks.map((tg) => {
+    const point = atTime(tg.points, hover.t);
+    const distance = Math.abs(y(point.alt) - hover.y);
+    return { tg, point, distance, pct: obstructionAtTime(tg.trace, hover.t) };
+  }).sort((a, b) => a.distance - b.distance);
+  const focus = hovered && (hovered[0].distance <= 14 ? hovered[0] : hovered.find((p) => p.tg.key === current?.key) ?? hovered[0]);
+  const filter = current?.key === focus?.tg.key && hover ? current?.segments.find((s) => hover.t >= s.start && hover.t < s.end) : null;
+  const stripY = H - M.b + 5;
+  function inspect(e: PointerEvent<SVGSVGElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * W;
+    const t = t0 + ((px - M.l) / (W - M.l - M.r)) * (t1 - t0);
+    setHover(px >= M.l && px <= W - M.r ? { t, y: ((e.clientY - box.top) / box.height) * H } : null);
+  }
 
   return (
-    <figure className={styles.figure}>
+    <figure className={`${styles.figure} ${sched.obstruction}`}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className={styles.svg}
         role="img"
-        aria-label="Night schedule: altitude of each scheduled target through the night"
-        onMouseMove={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          const px = ((e.clientX - box.left) / box.width) * W;
-          const t = t0 + ((px - M.l) / (W - M.l - M.r)) * (t1 - t0);
-          setHover(px >= M.l && px <= W - M.r ? t : null);
-        }}
-        onMouseLeave={() => setHover(null)}
+        aria-label={`Scheduled target altitude. Curves fade from green to red approaching the ${limit}% field obstruction limit. Thick lines show scheduled imaging.`}
+        onPointerMove={inspect}
+        onPointerDown={inspect}
+        onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); }}
       >
         <defs>
-          <pattern id="sched-cloud" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          {gradients.map((stops, i) => (
+            <linearGradient key={i} id={`${id}-field-${i}`} gradientUnits="userSpaceOnUse" x1={M.l} x2={W - M.r} y1={0} y2={0}>
+              {stops.map((s, j) => <stop key={j} offset={(s.t - t0) / (t1 - t0)} stopColor={s.color} />)}
+            </linearGradient>
+          ))}
+          {blocks.map((b, i) => (
+            <clipPath id={`${id}-block-${i}`} key={b.start}>
+              <rect x={x(b.start)} width={x(b.end) - x(b.start)} height={H - M.b} />
+            </clipPath>
+          ))}
+          <pattern id={`${id}-cloud`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="6" className={sched.hatch} />
           </pattern>
         </defs>
@@ -77,10 +114,10 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
           <rect key={b.from} x={x(b.from)} y={M.t} width={Math.max(0, x(b.to) - x(b.from))} height={H - M.t - M.b} className={b.kind === "dark" ? styles.bandDark : styles.bandTwilight} />
         ))}
         {cloudy.map((c) => (
-          <rect key={c.start} x={x(c.start)} y={M.t} width={Math.max(0, x(c.end) - x(c.start))} height={H - M.t - M.b} fill="url(#sched-cloud)" />
+          <rect key={c.start} x={x(c.start)} y={M.t} width={Math.max(0, x(c.end) - x(c.start))} height={H - M.t - M.b} fill={`url(#${id}-cloud)`} />
         ))}
         {gaps.map((g) => (
-          <rect key={g.start} x={x(g.start)} y={H - M.b - 6} width={Math.max(0, x(g.end) - x(g.start))} height={6} className={sched.gapBar} />
+          <rect key={g.start} x={x(g.start)} y={stripY} width={Math.max(0, x(g.end) - x(g.start))} height={6} className={sched.gapBar} />
         ))}
         {[0, 30, 60, 90].map((a) => (
           <g key={a}>
@@ -95,13 +132,13 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
             {time(t).slice(0, 2)}h
           </text>
         ))}
-        {targets.map((tg) => (
-          <path key={tg.key} d={path(tg.points, (p) => p.alt)} className={sched.faint} />
+        {tracks.map((tg) => (
+          <path key={tg.key} d={tg.d} className={sched.track} stroke={tg.stroke} />
         ))}
-        {blocks.map((b) => {
-          const tg = targets.find((t) => t.key === b.key);
+        {blocks.map((b, i) => {
+          const tg = tracks.find((t) => t.key === b.key);
           if (!tg) return null;
-          const pts = within(tg.points, b.start, b.end);
+          const pts = [atTime(tg.points, b.start), ...tg.points.filter((p) => p.t > b.start && p.t < b.end), atTime(tg.points, b.end)];
           const peak = pts.reduce((a, p) => (p.alt > a.alt ? p : a), pts[0] ?? tg.points[0]);
           const zoned = zoneSegments(pts);
           return (
@@ -114,8 +151,12 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
                   <title>{`Behind ${z.label || "a zone"} (${z.mode})`}</title>
                 </path>
               ))}
+              <path d={tg.d} className={sched.segment} stroke={tg.stroke} clipPath={`url(#${id}-block-${i})`} />
               {b.segments.map((s) => (
-                <path key={s.start} d={path(within(tg.points, s.start, s.end), (p) => p.alt)} className={sched.segment} style={{ stroke: filterColor(s.letter) }} />
+                <g key={s.start}>
+                  <rect x={x(s.start)} width={x(s.end) - x(s.start)} y={stripY} height={6} fill={filterColor(s.letter)} />
+                  <text x={x((s.start + s.end) / 2)} y={stripY + 17} textAnchor="middle" className={sched.filterLabel}>{s.letter}</text>
+                </g>
               ))}
               {peak ? (
                 <text x={x(peak.t)} y={y(peak.alt) - 8} className={sched.label} textAnchor="middle">
@@ -125,33 +166,42 @@ export function ScheduleChart({ targets, blocks, cloudy, gaps }: { targets: Char
             </g>
           );
         })}
-        {hoverT != null ? <line x1={x(hoverT)} x2={x(hoverT)} y1={M.t} y2={H - M.b} className={styles.crosshair} /> : null}
+        {hoverT != null && focus ? (
+          <g pointerEvents="none">
+            <line x1={x(hoverT)} x2={x(hoverT)} y1={M.t} y2={H - M.b} className={styles.crosshair} />
+            <circle cx={x(hoverT)} cy={y(focus.point.alt)} r={4} fill={obstructionColor(focus.pct, limit)} stroke="var(--color-bg)" strokeWidth={1.5} />
+            <g transform={`translate(${x(hoverT) + (x(hoverT) > W - 80 ? -58 : 9)},${y(focus.point.alt) + (focus.point.alt > 76 ? 9 : -27)})`}>
+              <rect width={49} height={18} rx={3} fill="var(--color-bg)" stroke={obstructionColor(focus.pct, limit)} />
+              <text x={24.5} y={12.5} className={sched.label} textAnchor="middle">{focus.pct.toFixed(1)}%</text>
+            </g>
+          </g>
+        ) : null}
       </svg>
       <figcaption className={styles.legend}>
-        <span>
-          <i className={styles.keyFloor} /> Usable floor (site floor and horizon) at the target&apos;s azimuth
+        <span title="Rapid changes fade over 20 minutes. Hover or tap for the estimated obstruction at that time.">
+          Field obstruction · Clear
+          <span className={sched.scale} style={{ background: obstructionLegend }} />
+          {limit === 0 ? "Any obstruction" : `${limit}% limit`}
         </span>
+        <span><span className={sched.scheduledKey} /> Scheduled</span>
         <span>
-          <i className={sched.keyCloud} /> Cloudy in the forecast
+          <i className={styles.keyFloor} /> Usable floor
         </span>
+        {cloudy.length ? <span><span className={sched.keyCloud} /> Forecast cloud</span> : null}
         {gaps.length ? (
           <span>
-            <i className={sched.keyGap} /> Unused
+            <span className={sched.keyGap} /> Unused
           </span>
         ) : null}
-        <span className={styles.readout} aria-live="polite">
-          {hoverT != null
-            ? `${time(hoverT)} · ${
-                current
-                  ? (() => {
-                      const tg = targets.find((t) => t.key === current.key)!;
-                      const p = near(tg.points, hoverT);
-                      const seg = current.segments.find((s) => hoverT >= s.start && hoverT < s.end);
-                      return `${current.title}${seg ? ` (${seg.letter})` : ""} ${p.alt.toFixed(0)}° az ${p.az.toFixed(0)}°, floor ${p.floor.toFixed(0)}°${p.zone ? `, behind ${p.zone.label || "a zone"} (${p.zone.mode})` : ""}`;
-                    })()
-                  : "nothing scheduled"
-              }`
-            : "Hover the chart for values"}
+        <span className={sched.readout} aria-live="polite">
+          {hover && focus ? (
+            <>
+              {time(hover.t)} · {focus.tg.title} · {focus.pct.toFixed(1)}% obstructed{focus.pct > limit ? " (over limit)" : ""}
+              {" · "}{filter ? `Scheduled · ${filter.letter}` : "Outside block"}
+              {" · "}Alt {focus.point.alt.toFixed(0)}° · Az {focus.point.az.toFixed(0)}° · Floor {focus.point.floor.toFixed(0)}°
+              {focus.point.zone ? ` · ${focus.point.zone.label || "Zone"} (${focus.point.zone.mode})` : ""}
+            </>
+          ) : "Hover or tap a curve for field obstruction and altitude. The strip below shows filters."}
         </span>
       </figcaption>
     </figure>

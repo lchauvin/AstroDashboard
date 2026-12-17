@@ -44,6 +44,13 @@ export type PlanningData = {
 /** Key prefix of an active plan ranked among your targets before it exists in the Library. */
 export const PLAN_KEY = "plan:";
 
+/** Leave room for the longest planned sub when a filter has several exposure lines. */
+function plannedSubs(plan: TargetPlanDoc) {
+  const times: Record<string, number> = {};
+  for (const e of plan.exposures ?? []) times[e.filter] = Math.max(times[e.filter] ?? 0, e.seconds);
+  return times;
+}
+
 /**
  * Active plans not in the Library yet, as targets with no data: their planned hours are hours goals,
  * so they rank by need like any target you are shooting. Linked plans, and plans whose target the
@@ -62,6 +69,8 @@ export function planTargets(plans: TargetPlanDoc[]): PlanTarget[] {
       groupId: `plan-${p.id}`,
       stage: "acquiring",
       pointing: { ra: p.ra, dec: p.dec },
+      framing: p.framing,
+      subSeconds: plannedSubs(p),
       panels: [],
       lastNight: null,
       nights: 0,
@@ -108,6 +117,16 @@ export async function loadPlanningData(): Promise<EngineResult<PlanningData>> {
   ]);
   if (!ctx.ok) return ctx;
   const context = ctx.data;
+  if (plans.ok) {
+    for (const p of plans.data.plans) {
+      if (p.derivedStatus !== "shooting" || !p.linkedRevision) continue;
+      const target = context.targets.find((t) => t.id === p.linkedRevision);
+      if (!target) continue;
+      target.subSeconds = plannedSubs(p);
+      target.framing = p.framing;
+      if (p.framing) target.framingCenter = { ra: p.ra, dec: p.dec };
+    }
+  }
   const rig = buildRig(context.detectedRig, context.settings.rig);
   const calibration = sky.ok ? calibrateSites(sky.data.samples, context.sites, rig) : {};
 
@@ -198,6 +217,7 @@ export function planOne(data: PlanningData, key: string, siteId: string | null |
     calendarDays: 1,
     seasonDays,
     keepAllIdeas: true,
+    schedule: data.context.settings.schedule,
     forecastFor: forecastCutter(forecast),
   });
   const p = result.yours[0] ?? result.ideas[0] ?? null;

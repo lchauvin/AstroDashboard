@@ -20,6 +20,7 @@ import { parseScheduleQuery } from "@/components/planning/scheduleHref";
 import { CLEAR_CLOUD } from "@/lib/planning/forecast";
 import { SCHEDULE_DEFAULTS } from "@/lib/planning/schedule";
 import { nightSeries } from "@/lib/planning/series";
+import { fieldTrace } from "@/lib/planning/field";
 import { siteFor } from "@/server/planning";
 
 export const dynamic = "force-dynamic";
@@ -71,7 +72,13 @@ export default async function NightPage({ params, searchParams }: { params: Prom
   const seen = new Set<string>();
   const chartTargets = schedule.blocks
     .filter((b) => !seen.has(b.key) && seen.add(b.key))
-    .map((b) => ({ key: b.key, title: b.title, points: nightSeries(site, result.tonight, b.ra, b.dec) }));
+    .map((b) => {
+      const points = nightSeries(site, result.tonight, b.ra, b.dec);
+      const trace = b.field && points.length
+        ? fieldTrace(site, site.lat, result.tonight.samples[0], b.field.fields, b.field.fov, points[0].t, points[points.length - 1].t)
+        : [];
+      return { key: b.key, title: b.title, points, trace };
+    });
   const cloudy = (n.forecast?.hours ?? [])
     .filter((x) => x.cloud && x.cloud.value >= CLEAR_CLOUD)
     .map((x) => ({ start: x.ms - ((x.step ?? 1) * 3_600_000) / 2, end: x.ms + ((x.step ?? 1) * 3_600_000) / 2 }));

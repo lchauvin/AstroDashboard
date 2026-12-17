@@ -231,6 +231,16 @@ Moves frames from the download folder into the library during the night (§5.1�
 - **Planning target page**: altitude charts, season strip, goals, optimal sub length and the read-noise cost.
 
 ### Night schedule (§6.9)
+- **Field obstruction** uses the rig's field of view and camera rotation against the site horizon and blocked zones.
+  The scheduler checks every panel, including the start and end of each interval, sampling every 30 seconds near
+  obstructions. The centre must clear the altitude floor and physical obstructions. Degraded zones remain advisory.
+  Set **Maximum obstructed field** in Settings → Goals · Schedule (default 5%). The Schedule graph shows each
+  target's field obstruction through the night. The curve gradually fades from green to red, with a 20-minute
+  transition around rapid changes. The percentage readout and scheduling limit use the unsmoothed measurements.
+  Thicker curves show scheduled imaging and the strip below shows filters.
+  Move along a curve to read the estimated percentage. Missing camera rotation is labelled and assumed 0°.
+- The last start time per filter leaves room for a full exposure. The longest planned sub per filter takes precedence
+  over the rig's exposure length. Slews, downloads, dithers and other overhead can reduce the number of subs that fit.
 - Each night is cut into **long blocks, one target each**. The night switches target only when the current one is
   obstructed or sinks, and prefers targets that share filters, so the night needs few flat sets.
 - Each block lists its filters and times (e.g. "OIII until moonrise, then Hα"), why it ends, and the alternatives.
@@ -307,7 +317,7 @@ Moves frames from the download folder into the library during the night (§5.1�
 |---|---|
 | **Sites** | Sites map and editor, horizon profile, scan limits (floor, no-go zones), horizon scan |
 | **Rig** | Telescope, camera and filters, pre-filled from the headers |
-| **Goals · Schedule** | Cap on goal hours; schedule defaults (shortest block, cost of a target change, value of one more filter, ideas for gaps) |
+| **Goals · Schedule** | Cap on goal hours, maximum obstructed field, shortest block, cost of a target change, value of one more filter and ideas for gaps |
 | **Library** | Archive folders |
 | **Live · Ingest** | NINA and PHD2 addresses, download folder, auto-ingest mode and object → target table, sky monitor thresholds and setup steps, AI advisor model |
 | **Notifications** | ntfy topic, plan reminders, test sends |

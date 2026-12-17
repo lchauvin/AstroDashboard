@@ -1,16 +1,53 @@
 /* Night schedule: chart extras, block list, compact summaries. */
 
-.faint {
+/* Night mode keeps the red-only status palette. */
+:global(:root:not([data-theme="night"])) .obstruction {
+  --field-clear: #55a77e;
+  --field-caution: #daaa56;
+  --field-blocked: #da737b;
+}
+
+:global(:root[data-theme="dark"]) .obstruction {
+  --field-clear: #81d3a5;
+  --field-caution: #f1ce86;
+  --field-blocked: #ef8d93;
+}
+
+.track,
+.segment {
   fill: none;
-  stroke: var(--text-muted);
-  stroke-width: 1;
-  opacity: 0.45;
+  stroke-linejoin: round;
+}
+
+.track {
+  stroke-width: 1.9;
+  opacity: 0.8;
 }
 
 .segment {
-  fill: none;
-  stroke-width: 3;
-  stroke-linecap: round;
+  stroke-width: 4;
+}
+
+.scale {
+  display: inline-block;
+  height: 6px;
+  width: 75px;
+  border-radius: 2px;
+}
+
+.scheduledKey {
+  width: 18px;
+  border-top: 4px solid var(--text-secondary);
+}
+
+.filterLabel {
+  font: 600 9px var(--font-mono);
+  fill: var(--text-secondary);
+}
+
+.readout {
+  flex-basis: 100%;
+  color: var(--color-text);
 }
 
 .blockBand {
